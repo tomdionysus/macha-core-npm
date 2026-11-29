@@ -178,6 +178,27 @@ describe('media stall watchdog', () => {
     expect(stalled.mock.calls[0][0]).toMatchObject({ visibleMs: 15_000, positionMs: 30_000, bufferedEndMs: 45_000 });
   });
 
+  it('reports the last position seen, not the one that armed the deadline', () => {
+    const host = controllable();
+    const stalled = vi.fn();
+    const watchdog = new MediaStallWatchdog(host.environment, 15_000);
+    watchdog.watch(stalled);
+
+    // Arms at 30 s, then plays on to 60 s and freezes there. The detail read
+    // the position after `stop()` had cleared it, so it said 30 s (Tizen,
+    // 2026-11-29: 189551 reported with the player at 218962).
+    watchdog.note(28_000, 44_000);
+    watchdog.note(30_000, 45_000);
+    for (let position = 32_000; position <= 60_000; position += 2_000) {
+      host.advance(2_000);
+      watchdog.note(position, position + 15_000);
+    }
+    host.advance(15_000);
+
+    expect(stalled).toHaveBeenCalledTimes(1);
+    expect(stalled.mock.calls[0][0]).toMatchObject({ positionMs: 60_000, bufferedEndMs: 75_000 });
+  });
+
   it('does not judge a node that is merely slow', () => {
     const host = controllable();
     const stalled = vi.fn();

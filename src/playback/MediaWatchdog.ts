@@ -431,8 +431,17 @@ export class MediaStallWatchdog {
     }
     const stalled = this.stalled;
     this.deadline.arm((visibleMs) => {
+      // Read before `stop()`, which clears both: read after, the detail always
+      // fell back to the note that armed the deadline, not the last one seen
+      // (Tizen, 2026-11-29: 189551 reported with the player at 218962).
+      const lastPositionMs = this.lastPositionMs ?? positionMs;
+      const lastBufferedEndMs = this.lastBufferedEndMs ?? bufferedEndMs;
       this.stop();
-      stalled({ visibleMs, positionMs: this.lastPositionMs ?? positionMs, bufferedEndMs: this.lastBufferedEndMs ?? bufferedEndMs });
+      stalled({
+        visibleMs,
+        positionMs: lastPositionMs,
+        ...(lastBufferedEndMs !== undefined ? { bufferedEndMs: lastBufferedEndMs } : {}),
+      });
     });
   }
 
