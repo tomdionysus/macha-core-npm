@@ -8,7 +8,7 @@ Every release below is in `git log` with the full argument in its commit message
 
 The core was extracted from the React web/TV client. The test of what belonged was not "is this reusable" but "would two clients otherwise write it twice and drift", which is a different question, and the one that has held up. The parts that came across are the server API families, cluster routing and failover, playback resolution and coordination, and persisted client state. Presentation, navigation and media elements stayed behind.
 
-Four clients now consume it: the web/TV app, a Samsung Tizen build of the same, a React Native phone app, and a React Native Android TV app.
+Four clients now consume it: the web app, a Samsung Tizen television app, a React Native phone app, and a React Native Android TV app. The Tizen app began as a build of the web client and, in November 2026, became a repository of its own on the Android TV client's screens; the web client dropped its Android WebView build when the React Native client took Android TV.
 
 ## The decision the server does not make
 

@@ -324,7 +324,8 @@ export async function discoverClusterEndpoints(
         ...(node.runtime.process_cpu_percent !== undefined ? { cpuPercent: node.runtime.process_cpu_percent } : {}),
         ...(node.runtime.load1 !== undefined ? { load1: node.runtime.load1 } : {}),
         ...(node.runtime.cpu_cores !== undefined ? { cores: node.runtime.cpu_cores } : {}),
-        ...(node.storage?.free_bytes !== undefined ? { storageAvailableBytes: node.storage.free_bytes } : {}),
+        // Null when the node has no fresh reading, which is not a figure.
+        ...(typeof node.storage?.free_bytes === 'number' ? { storageAvailableBytes: node.storage.free_bytes } : {}),
         observedAt,
       });
       // Deadlines rather than load, and recorded even when the node reports

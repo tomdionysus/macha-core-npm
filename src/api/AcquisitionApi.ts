@@ -47,6 +47,8 @@ export interface TorrentStatus {
  * Blocked: the source is in a state the job is waiting on. Failed: the job
  * stopped. `import_failed` is also what jobs recorded before 0.56.0 carry. A
  * newer server may send a code not listed here, so a client needs a fallback.
+ * The four in `IngestFileErrorCode` belong to a file from server 0.93.4; a job
+ * carries one only from an older node, or if it failed before that.
  */
 export type IngestJobErrorCode =
   | 'source_unavailable' | 'source_not_regular' | 'source_scan_interrupted' | 'source_changed_during_scan'
@@ -56,7 +58,16 @@ export type IngestJobErrorCode =
   | 'filesystem_error' | 'import_failed'
   // Server 0.90.80, blocked: a staged source while the node's staging
   // directory is missing. It retries by itself.
-  | 'staging_unavailable';
+  | 'staging_unavailable'
+  // Blocked: no node present could take the imported bytes (its DATA disk is
+  // offline, stalled or full). It retries by itself and keeps what it copied.
+  | 'storage_unavailable';
+
+/**
+ * Why one file of an ingest job failed, from server 0.93.4: the file fails
+ * alone, its source is left as it is, and the job goes on. The set is open.
+ */
+export type IngestFileErrorCode = 'destination_parent_not_directory' | 'partial_not_file' | 'destination_conflict' | 'size_mismatch';
 
 /**
  * Why a torrent job failed or is blocked, from server 0.56.0. A torrent whose
@@ -115,11 +126,19 @@ export interface IngestJob {
   source_owned: boolean;
   /** Whether `clear` deletes the imported source; see the server's *What clear and cancel delete*. */
   delete_source_on_clear: boolean;
+  /**
+   * From server 0.93.4, `completed` does not mean every file landed: a job with
+   * failed files ends `completed` with a null `error_code`. Read `files_failed`.
+   */
   state: IngestJobState;
+  /** Bytes to copy. A failed or cancelled file is out of this, from server 0.93.4 and 0.91.2. */
   bytes_total: number;
   bytes_completed: number;
+  /** Files in the plan. A failed or cancelled file is out of this, from server 0.93.4 and 0.91.2. */
   files_total: number;
   files_completed: number;
+  /** Files that failed on an error of their own (server 0.93.4); absent from an older node. */
+  files_failed?: number;
   rate_bytes_per_second: number;
   eta_seconds: number | null;
   progress: number | null;
@@ -136,7 +155,7 @@ export interface IngestJob {
 }
 
 /** Where one file of an ingest job stands (server 0.91.2). The set is open. */
-export type IngestJobFileState = 'queued' | 'importing' | 'paused' | 'completed' | 'skipped' | 'cancelled' | (string & {});
+export type IngestJobFileState = 'queued' | 'importing' | 'paused' | 'completed' | 'skipped' | 'cancelled' | 'failed' | (string & {});
 
 /** One imported file of a job, from `ingestJob` only. */
 export interface IngestJobFile {
@@ -150,8 +169,12 @@ export interface IngestJobFile {
   copied: number;
   completed: boolean;
   skipped: boolean;
-  /** False for a sidecar, which is imported but not sent to the catalogue. */
+  /** False for a sidecar or an extra of a TV series (server 0.93.4), which is imported but not sent to the catalogue. */
   catalogue_candidate: boolean;
+  /** Why this file failed: null unless its `state` is `failed`, absent from a node before 0.93.4. */
+  error_code?: IngestFileErrorCode | (string & {}) | null;
+  /** The server's English, for people, beside `error_code`. */
+  error?: string | null;
 }
 
 /** One imported file's catalogue progress, from `ingestJob` only. */
@@ -428,17 +451,29 @@ export interface AcquisitionApi {
    * it now stands. A job whose remaining files are all paused reads `paused`;
    * resuming one of them resumes it, and `resumeIngest` resumes every paused
    * file. A cancelled file leaves the job's `files_total` and `bytes_total`.
+   * These work on a `failed` job too (server 0.93.4; 409 before), which
+   * `resumeIngest` can restart. A file that is itself `failed` stays failed:
+   * cancelling it leaves it out of `files_failed`, and to try it again, deal
+   * with the cause and `submitPath` its `source_path` as a new job.
    * `404 not_found` is no such job or index. `409 invalid_state` is a file
    * that cannot take the action (completed, skipped, already cancelled, a
-   * pause of a paused file, a resume of one not paused), a finished job, or
-   * an owner before 0.91.2. `503 node_unreachable` is an owner that could not
-   * be asked.
+   * pause of a paused file, a resume of one not paused, a pause or resume of
+   * a failed file), a finished job (`cataloguing`, `completed`, `cancelled`),
+   * or an owner before 0.91.2. `503 node_unreachable` is an owner that could
+   * not be asked.
    */
   pauseIngestFile(jobId: string, index: number): Promise<IngestJob>;
   resumeIngestFile(jobId: string, index: number): Promise<IngestJob>;
   cancelIngestFile(jobId: string, index: number): Promise<IngestJob>;
   resumeIngest(id: string): Promise<IngestJob>;
   cancelIngest(id: string): Promise<IngestJob>;
+  /**
+   * Clears a job. With `delete_source_on_clear` and an owned source, such as a
+   * torrent's payload, the whole source goes, a failed file's bytes included,
+   * and that file can no longer be retried. A host warns before clearing a
+   * job with `files_failed > 0` (the server, 2026-11-06, from its docs and code
+   * review, not a run; it may choose to keep the source, and would announce it).
+   */
   clearIngest(id: string): Promise<void>;
   pauseTorrent(id: string): Promise<TorrentJob>;
   resumeTorrent(id: string): Promise<TorrentJob>;

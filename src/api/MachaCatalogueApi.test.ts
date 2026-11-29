@@ -498,6 +498,16 @@ describe('book conversion (server 0.92.1)', () => {
       .rejects.toMatchObject({ status: 422, code: 'not_a_book' });
   });
 
+  it('reads a catalogue error in the flat shape and in the common envelope alike (server 0.95.7, held)', async () => {
+    const flat = { error: 'not_a_book', message: 'not a book', kind: 'movie' };
+    const common = { status: 'not_a_book', error: { code: 'not_a_book', message: 'not a book', kind: 'movie' } };
+    for (const body of [flat, common]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(body, { status: 422 })));
+      await expect(new MachaCatalogueApi('http://node.test').convert('macha:film', 'epub'))
+        .rejects.toMatchObject({ status: 422, code: 'not_a_book', detail: 'not a book' });
+    }
+  });
+
   it('reads a ready one\'s size and type', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(wire('ready', { size: 4096, mime_type: 'application/epub+zip' }))));
     const conversion = await new MachaCatalogueApi('http://node.test').conversion({ mediaId: 'macha:book', format: 'epub' });

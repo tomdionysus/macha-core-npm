@@ -90,12 +90,12 @@ describe('API endpoint health probes', () => {
     const api = fakeClusterStatusApi([
       {
         id: 'gbni-1', state: 'online', api_endpoint: 'http://gbni-1:7438',
-        storage: { capacity_bytes: 100, used_bytes: 40, free_bytes: 60 },
+        storage: { available: true, capacity_bytes: 100, used_bytes: 40, free_bytes: 60 },
         runtime: { load1: 1.01, process_cpu_percent: 25.2, cpu_cores: 4 },
       } as unknown as ClusterNodeStatus,
       {
         id: 'gbni-2', state: 'online', api_endpoint: 'http://gbni-2:7438',
-        storage: { capacity_bytes: 100, used_bytes: 90, free_bytes: 10 },
+        storage: { available: true, capacity_bytes: 100, used_bytes: 90, free_bytes: 10 },
         runtime: { load1: 1.18, process_cpu_percent: 62.0, cpu_cores: 4 },
       } as unknown as ClusterNodeStatus,
     ]);
@@ -109,6 +109,22 @@ describe('API endpoint health probes', () => {
       load1: 1.18, cpuPercent: 62.0, cores: 4, storageAvailableBytes: 10,
     });
     expect(registry.capacity('http://gbni-1:7438')).toMatchObject({ load1: 1.01, cores: 4 });
+  });
+
+  it('records no available storage for a node whose storage figures are unavailable', async () => {
+    // The server sends `available: false` with null figures when it has no
+    // fresh reading; a null is not a figure.
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://gbni-1:7438']));
+    const api = fakeClusterStatusApi([{
+      id: 'gbni-1', state: 'online', api_endpoint: 'http://gbni-1:7438',
+      storage: { available: false, capacity_bytes: 100, used_bytes: null, free_bytes: null },
+      runtime: { load1: 1.01, cpu_cores: 4 },
+    } as unknown as ClusterNodeStatus]);
+
+    await discoverClusterEndpoints(registry, api);
+
+    expect(registry.capacity('http://gbni-1:7438')).toMatchObject({ load1: 1.01, cores: 4 });
+    expect(registry.capacity('http://gbni-1:7438')).not.toHaveProperty('storageAvailableBytes');
   });
 
   it('leaves capacity unrecorded for a node that reports no runtime figures', async () => {

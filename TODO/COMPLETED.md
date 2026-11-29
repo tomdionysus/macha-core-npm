@@ -8,6 +8,40 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Unreleased on develop, since 0.22.0 (to 2026-11-29)
+
+On `develop` and pushed to `13117a2`, oldest last. None is on npm.
+
+- `13117a2` Order books by free-text dates, as server 0.92.2 can send them
+- `426ba54` Say whether a book's file converts by the content type it is served with
+- `df74af6` Convert only MOBI-family books, to EPUB alone, as server 0.92.1 shipped
+- `22c9690` Convert a book's file between formats, from server 0.92.1
+- `3a730aa` Read books from server 0.92.0: kinds, content, contexts and positions
+- `d35d6c6` Pause, resume and cancel one file of an ingest job, from server 0.91.2
+- `9d417f2` Leave an import's source to the server's default on clear, which keeps it (Tom, 2026-11-01)
+- `43e7d15` Route a file import's own page, beside a torrent's
+- `7a88768` Place an ingest job on a named node, from server 0.91.1 (`submitPath(path, { nodeId })` answers `IngestAddResult`; `ingestJob(id)` answers `IngestJobDetail`; `ingestNodes(status)`; a relayed `503 node_unreachable` is not charged to the relaying node)
+- `aad03e0` Say availability moves both ways from server 0.90.94
+- `76ac705` Ask again after Retry-After on a password write the node answers 429 try_later
+- `033f886` Name staging_unavailable from server 0.90.80
+- `4b1e414` Let a named file give way when no node holds it
+- `0a76fb7` Choose among an item's complete files first
+- `3d81053` Pause at a viewer's mode switch and hold it until the new source presents
+- `b4a549f`, `e107784`, `5a2b232` Name repair's work classes as the server does (0.90.35, 0.90.40, then 0.90.39, which undid the rename)
+- `d3ede66` Say what clearing an item's metadata does from server 0.90.25
+- `0c0d936`, `4432767` Remove every em dash; restore `basemind.toml` and `.codegraph/.gitignore`, which that pass broke
+- `fd231c3` Type a torrent job's ingest node and swarm, from server 0.90.20
+- `e34c22a` Say how long until a provider may answer, and charge no node for it
+- `790412e` Record 0.22.0 as published
+
+## 2026-10-04 to 2026-10-06: the experiment closed, and the work that closed it
+
+- **Merged down, 2026-10-06.** Tom: "merge everything down into develop please and remove the experiment branches". `experiment/object-ledger` merged `--no-ff` as `5860da4`, pushed, and deleted locally and on origin. It carried slow management reads held at their node (`f794364`), availability on items, summaries and facts (`495353a`, `1251cb2`, `22e0620`), and a walk charging a node only for its own failure (`83c53e9`).
+- **Built 2026-10-06 on Tom's "Yes do all":** title files (`30c2ec8`: `unmatchFile`, `deleteFilePath`, `deleteFileContent`, server 0.90.15); facts retried in the lookup at 250 ms and 1 s (`cf4343a`); paused start (`852514e`); the flaky close test run out on fake timers (`5a354e7`); `secureContext` from `location.protocol` (`2f247c0`).
+- **Built 2026-10-05 on Tom's "Build everything":** read back through the writer for 5 s (`19492f2`); the artwork hedge (`3a8a5fe`); mixed content (`573435a`); storage keys under `macha.core.` (`a237296`); management writes on 30 s with a timed-out write uncharged (`340b8ae`); `metadata_unavailable` (`a984240`) and `media_engine_unavailable` (`728230a`) uncharged.
+- **Ruled 2026-10-04 and built:** saved playlists as slim entries (`347afd2`); leading articles only (`77ca994`); the session check on a timer (`fec3a7a`); no facts, retry bounded then decide (`0b9b108`); release tracks and repair pace wrapped (`74bb006`, `e864856`). TV card links are the TV client's.
+- **0.22.0 published** 2026-10-06 (`gitHead` `6e78168`).
+
 ## 2026-09-23: built and withdrawn, and believed and disproved
 
 Nothing shipped; `0.18.0` is still the whole answer to "what is released", and what was built and kept is in ACTIVE. This entry holds the other half: work built and taken out the same day on Tom's ruling, and three things believed and disproved, so none is rebuilt or re-believed at the same price.

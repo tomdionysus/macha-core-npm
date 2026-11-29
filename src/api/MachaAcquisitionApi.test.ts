@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { IngestFileErrorCode } from './AcquisitionApi.js';
 import { acquisitionError, MachaAcquisitionApi, torrentHeldBy } from './MachaAcquisitionApi.js';
 import { endpointFailure, playbackFailureCode } from '../cluster/endpointFailure.js';
 import { fixedBearerToken } from './SessionManager.js';
@@ -327,6 +328,38 @@ describe('an ingest job on the node it names (server 0.91.1)', () => {
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/ingest/jobs/ingest-2');
     expect(detail).toMatchObject({ node_id: fi1, files: [{ destination_path: '/Movies/Film/f.mkv' }], catalogue: { state: 'processing', items: [] } });
+  });
+
+  it('reads a job that completed with a failed file (server 0.93.4)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      status: 'ok', id: 'ingest-3', state: 'completed', error_code: null, error: null, files_total: 1, files_completed: 1, files_failed: 1,
+      files: [
+        { index: 0, state: 'completed', source_path: '/mnt/import/a.mkv', destination_path: '/Movies/a.mkv', size: 10, copied: 10, completed: true, skipped: false, catalogue_candidate: true, error_code: null, error: null },
+        { index: 1, state: 'failed', source_path: '/mnt/import/b.mkv', destination_path: '/Movies/b.mkv', size: 10, copied: 0, completed: false, skipped: false, catalogue_candidate: true, error_code: 'destination_conflict', error: 'the destination appeared' },
+      ],
+    })));
+
+    const detail = await new MachaAcquisitionApi('').ingestJob('ingest-3');
+    const failed: IngestFileErrorCode | (string & {}) | null | undefined = detail.files[1]?.error_code;
+    const count: number | undefined = detail.files_failed;
+
+    expect(detail.state).toBe('completed');
+    expect(detail.error_code).toBeNull();
+    expect(count).toBe(1);
+    expect(detail.files[0]?.error_code).toBeNull();
+    expect(detail.files[1]?.state).toBe('failed');
+    expect(failed).toBe('destination_conflict');
+  });
+
+  it('reads a job from a node before 0.93.4, with no failed-file fields', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      status: 'ok', id: 'ingest-4', state: 'failed', error_code: 'destination_conflict', error: 'conflict', files: [],
+    })));
+
+    const detail = await new MachaAcquisitionApi('').ingestJob('ingest-4');
+
+    expect(detail.files_failed).toBeUndefined();
+    expect(detail.error_code).toBe('destination_conflict');
   });
 });
 

@@ -4,14 +4,14 @@
 
 The platform-independent half of a Macha client: everything a client does that is not presentation.
 
-Macha is a self-hosted media server that runs as a cluster of nodes. This package is the shared client library four apps are built on: a React web/TV app, its Samsung Tizen build, a React Native phone app and a React Native Android TV app. It holds what is genuinely the same on all of them, so they cannot drift apart.
+Macha is a self-hosted media server that runs as a cluster of nodes. This package is the shared client library four apps are built on: a React web app, a React app for Samsung Tizen televisions, a React Native phone app and a React Native Android TV app. It holds what is genuinely the same on all of them, so they cannot drift apart.
 
 | Area | What it owns |
 | --- | --- |
 | `api/` | The Macha REST families (catalogue, media, manage, acquisition, users, server and cluster status), plus HTTP compatibility, error-envelope decoding and the session lifecycle. |
 | `cluster/` | The endpoint registry, evidence-ranked routing, failure classification, and the bounded health and discovery loop. |
 | `playback/` | Deciding how to play something, resolving a session against the cluster, coordinating transport and failover, and the stall and start watchdogs. |
-| `state/` | Continue Watching, the play queue, playlists and volume, over an injected synchronous storage. |
+| `state/` | Continue Watching, the play queue, playlists, reading positions and volume, over an injected synchronous storage. |
 | `runtime/` | The host environment (storage, clock, id generator, base origin), the connection-state bus, and client configuration. |
 | `platform/` | The `Platform` and `Player` interfaces a host implements. |
 
@@ -25,8 +25,9 @@ Macha is a self-hosted media server that runs as a cluster of nodes. This packag
 | Repository | What it is |
 | --- | --- |
 | [macha](https://github.com/tomdionysus/macha) | The server: a C++20 distributed filesystem (MachaDFS) and media server for large, mostly immutable video and music libraries, run as a cluster of nodes. Every client talks to it. |
-| [macha-core-npm](https://github.com/tomdionysus/macha-core-npm) | This package, `@machafoundation/core`: the client logic the three client repos share. |
-| [macha-client](https://github.com/tomdionysus/macha-client) | The React/TypeScript web and television client: web browsers, its Samsung Tizen build, and a WebView build for Android TV. |
+| [macha-core-npm](https://github.com/tomdionysus/macha-core-npm) | This package, `@machafoundation/core`: the client logic the four client repos share. |
+| [macha-client](https://github.com/tomdionysus/macha-client) | The React/TypeScript web client. |
+| [macha-client-tizen-tv](https://github.com/tomdionysus/macha-client-tizen-tv) | The Samsung Tizen television client, on the Android TV client's screens and focus model, for Chromium 47. |
 | [macha-client-rn](https://github.com/tomdionysus/macha-client-rn) | The React Native phone client, playing on the platform's own pipeline (AVPlayer on iOS, ExoPlayer on Android). |
 | [macha-client-rn-android-tv](https://github.com/tomdionysus/macha-client-rn-android-tv) | The React Native Android TV client: leanback, D-pad only. |
 

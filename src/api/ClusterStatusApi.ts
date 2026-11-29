@@ -19,6 +19,13 @@ export interface ClusterStartupStatus {
   control_plane: StartupSubsystemState;
   api: StartupSubsystemState;
   data_storage: StartupSubsystemState;
+  /**
+   * The node has disks configured and none online (server 0.93.4). `data_storage`
+   * still reads `ready`, and `startupReadyCount` counts it so, because it only
+   * says recovery finished: only this says the disks are gone. It clears when
+   * one comes back. Absent from an older node, which cannot say.
+   */
+  data_storage_degraded?: boolean;
   control_storage: StartupSubsystemState;
   cache: StartupSubsystemState;
   retention: StartupSubsystemState;
@@ -29,10 +36,18 @@ export interface ClusterStartupStatus {
   error: string | null;
 }
 
+/**
+ * A store's size, as Status reports it for a node's `storage`, `cache` and
+ * `control_storage` and the cluster's totals. With `available` false the
+ * server has no fresh reading: `used_bytes` and `free_bytes` are null, and
+ * `capacity_bytes` is null unless the node's capacity is known from
+ * membership. Never show a null as zero.
+ */
 export interface ByteUsage {
-  capacity_bytes: number;
-  used_bytes: number;
-  free_bytes: number;
+  available: boolean;
+  capacity_bytes: number | null;
+  used_bytes: number | null;
+  free_bytes: number | null;
 }
 
 export interface NodeRuntimeStatus {
@@ -164,6 +179,13 @@ export interface ClusterNodeStatus {
   observed_at_unix_ms: number;
   live_age_ms: number | null;
   version: string;
+  /**
+   * The Dannan and Dagda libraries the node runs, in full (`0.11.1`), from its
+   * telemetry alone (server 0.95.3): null when it has sent none, absent from
+   * an older node. Display only.
+   */
+  dannan_version?: string | null;
+  dagda_version?: string | null;
   /** The operator's name for the node (server 0.70.0), or null where it has none. Display only. */
   node_name?: string | null;
   host: string;
@@ -192,6 +214,13 @@ export interface ClusterNodeStatus {
   metadata_generation: number;
   storage: ByteUsage;
   cache: ByteUsage;
+  /**
+   * The node's control store (its metadata objects) against its limit, from
+   * fresh telemetry only (server 0.95.4); absent from an older node. A full
+   * one refuses every metadata write on its node, and one within 5% of its
+   * limit makes the cluster `degraded` with a condition saying so.
+   */
+  control_storage?: ByteUsage;
   storage_backends_online: number;
   roles: string[];
   runtime: NodeRuntimeStatus;
