@@ -211,6 +211,8 @@ describe('SessionManager', () => {
   });
 
   it('retries once with the re-minted token when the token it sent is rejected', async () => {
+    // Every node refuses it: the case in which the token is dropped.
+    vi.spyOn(SessionAuth, 'tokenVerdictAnyNode').mockResolvedValue('refused');
     const mint = vi.spyOn(SessionAuth, 'mintSessionAnyNode')
       .mockResolvedValueOnce({ token: 'token-a', expiresAtMs: Date.now() + DAY_MS })
       .mockResolvedValueOnce({ token: 'token-b', expiresAtMs: Date.now() + DAY_MS });
@@ -254,6 +256,8 @@ describe('SessionManager', () => {
   });
 
   it('returns the original 401 when re-minting fails, rather than retrying tokenless or looping', async () => {
+    // Every node refuses it: the case in which the token is dropped.
+    vi.spyOn(SessionAuth, 'tokenVerdictAnyNode').mockResolvedValue('refused');
     vi.spyOn(SessionAuth, 'mintSessionAnyNode')
       .mockResolvedValueOnce({ token: 'token-a', expiresAtMs: Date.now() + DAY_MS })
       .mockRejectedValueOnce(new Error('unreachable'));
@@ -270,7 +274,34 @@ describe('SessionManager', () => {
     manager.stop();
   });
 
+  it('keeps a token one node refused while another node accepts it, and returns that 401 for the caller to walk past', async () => {
+    // Tizen, 2026-11-29: dunfaire had never learned the session and answered
+    // 401; core dropped a signed-in viewer's token, and its anonymous re-mint
+    // was refused by every node.
+    const mint = vi.spyOn(SessionAuth, 'mintSessionAnyNode')
+      .mockResolvedValueOnce({ token: 'token-a', expiresAtMs: Date.now() + DAY_MS, username: 'viewer' });
+    const fetchMock = vi.fn(async (url: unknown) => {
+      const target = String(url);
+      if (target === 'http://b/api/v1/session') return new Response(JSON.stringify({ roles: ['media_viewer'] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'a valid session bearer token is required' } }), { status: 401 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const manager = new SessionManager();
+    manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b'])));
+    await vi.waitFor(() => expect(manager.isReady).toBe(true));
+
+    const response = await manager.fetch('http://a/api/v1/playback/sessions', { method: 'POST' });
+
+    expect(response.status).toBe(401);
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(await manager.authorization()).toBe('Bearer token-a');
+    expect(manager.lastIdentityChange).toBeUndefined();
+    manager.stop();
+  });
+
   it('stops handing a rejected token to callers outside this class while the re-mint is in flight', async () => {
+    // Every node refuses it: the case in which the token is dropped.
+    vi.spyOn(SessionAuth, 'tokenVerdictAnyNode').mockResolvedValue('refused');
     // `authorization()` answers from the current token and only waits when
     // there is none, so a token left in place across a reactive re-mint is
     // handed to a native player for the whole length of that mint, and it is
@@ -286,7 +317,9 @@ describe('SessionManager', () => {
     await vi.waitFor(() => expect(manager.isReady).toBe(true));
 
     const request = manager.fetch('http://a/x');
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // From the cluster's verdict on, not from the one node's 401: until every
+    // node has refused it the token is still believed good.
+    await vi.waitFor(() => expect(SessionAuth.mintSessionAnyNode).toHaveBeenCalledTimes(2));
 
     let header: string | undefined | 'pending' = 'pending';
     const asked = manager.authorization().then((value) => { header = value; });

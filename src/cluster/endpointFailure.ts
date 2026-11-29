@@ -103,6 +103,14 @@ export function retryableEndpointFailure(error: unknown): boolean {
   // other `429`, and what it must not do (charge the node) is handled by
   // `failureBlamesEndpoint` rather than by refusing to walk.
   const status = errorStatus(error);
+  // A 401 that reaches here is one node refusing a token the cluster still
+  // accepts: `SessionManager.fetch` drops a token, re-mints and retries
+  // itself when every node refuses it. A node learns a session only from a
+  // one-off broadcast and a gossip window of about a minute, so one that
+  // missed both refuses it for its whole lifetime, and the next node is the
+  // right place to ask (Tizen, 2026-11-29: a failover ended fatal, and the
+  // viewer signed out, on dunfaire's 401 alone).
+  if (status === 401) return true;
   // A server-side failure can be node-local (for example this node cannot read
   // a media extent). Safe reads and idempotent playback admission must exhaust
   // the remaining cluster candidates rather than treating the first 500 as a
@@ -276,6 +284,9 @@ export function failureBlamesEndpoint(
   if (FAMILY_SCOPED_FAILURE_CODES.has(playbackFailureCode(error) ?? '')) return false;
   if (CAPABILITY_FAILURE_CODES.has(playbackFailureCode(error) ?? '')) return false;
   if (RELAYED_FAILURE_CODES.has(playbackFailureCode(error) ?? '')) return false;
+  // A node that does not know a session answered, and is otherwise fine: its
+  // health has nothing to do with which sessions reached it.
+  if (playbackFailureStatus(error) === 401) return false;
   // A capacity refusal on a pinned path. The node is **full, not unwell**, and
   // the caller cannot act on the charge: `update` and `stop` are pinned to the
   // node that holds the generation, so there is no walk for the charge to

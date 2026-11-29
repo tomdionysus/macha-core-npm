@@ -285,6 +285,34 @@ describe('ClusterPlaybackResolver', () => {
     expect(registry.snapshot().find((entry) => entry.endpoint.id === 'https://a.example')?.health).not.toBe('unreachable');
   });
 
+  it('walks past a node that refuses the token, without charging it', async () => {
+    // Tizen, 2026-11-29: a failover met dunfaire's 401, a node that had never
+    // learned the session, and ended fatal with two nodes still to try.
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'DELETE') return new Response(null, { status: 204 });
+      const target = String(url);
+      if (target.startsWith('http://b')) {
+        return new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'a valid session bearer token is required' } }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+      }
+      const id = target.startsWith('http://c') ? 'session-c' : 'session-a';
+      return new Response(JSON.stringify(wireSession(id)), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b', 'http://c']));
+    const resolver = new ClusterPlaybackResolver(registry);
+
+    const first = await resolver.resolve(media, capabilities, undefined, { mode: 'direct' });
+    const second = await resolver.failover(first, media, capabilities, 21_000, { mode: 'direct' });
+
+    expect(second.endpoint?.id).toBe('http://c');
+    expect(admissionCalls(fetchMock).map(([url]) => url.split('?')[0])).toEqual([
+      'http://a/api/v1/playback/sessions',
+      'http://b/api/v1/playback/sessions',
+      'http://c/api/v1/playback/sessions',
+    ]);
+    expect(registry.snapshot().find((entry) => entry.endpoint.id === 'http://b')?.health.consecutiveFailures).toBe(0);
+  });
+
   it('retries a recovered node rather than the one node it has not excluded yet', async () => {
     // "Is the candidate list empty" only answers this correctly in a two-node
     // cluster, and two nodes is not the cluster. With three, a node cooling

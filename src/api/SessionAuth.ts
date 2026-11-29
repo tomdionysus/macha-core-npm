@@ -384,6 +384,59 @@ export async function validateSessionAnyNode(
 }
 
 /**
+ * What the cluster says about a token one node has just refused.
+ *
+ * `accepted`: some node knows the session, so the refusal was that node's.
+ * `refused`: every node that answered refused it. `unknown`: none answered.
+ */
+export type TokenVerdict = 'accepted' | 'refused' | 'unknown';
+
+/**
+ * Ask every node, at once, whether it accepts `token`, and let any acceptance
+ * win.
+ *
+ * **Not `validateSessionAnyNode`, which takes the first answer.** That is
+ * right at bootstrap and wrong here: this is asked because one node has
+ * just refused the token, and that node may well answer first again. A node
+ * learns a session from a one-off broadcast and a gossip window of about a
+ * minute (server `auth/accounts.cpp`), so a node that missed both refuses a
+ * token every other node accepts for the whole of its 30 days. Tizen,
+ * 2026-11-29: dunfaire answered 401 to a token 10.44.1.50 had accepted a
+ * moment before, core took that one refusal for the cluster's, dropped a
+ * signed-in session, and its anonymous re-mint was refused by every node.
+ *
+ * A GET, so asking every node costs a request each and nothing else.
+ */
+export async function tokenVerdictAnyNode(registry: EndpointRegistry, token: string): Promise<TokenVerdict> {
+  const endpoints = registry.candidates().map(({ endpoint }) => endpoint);
+  if (endpoints.length === 0) return 'unknown';
+  const controller = new AbortController();
+  let refusals = 0;
+  const accepted = await new Promise<boolean>((resolve) => {
+    let pending = endpoints.length;
+    const settle = () => { if ((pending -= 1) === 0) resolve(false); };
+    for (const endpoint of endpoints) {
+      validateSession(endpoint.baseUrl, token, controller.signal).then(
+        (record) => {
+          registry.recordSuccess(endpoint.id);
+          if (record) resolve(true);
+          else refusals += 1;
+          settle();
+        },
+        () => {
+          // Cancelled once another node accepted: charged to no one.
+          if (!controller.signal.aborted) registry.recordFailure(endpoint.id);
+          settle();
+        },
+      );
+    }
+  });
+  controller.abort();
+  if (accepted) return 'accepted';
+  return refusals > 0 ? 'refused' : 'unknown';
+}
+
+/**
  * How long one node has to answer before the next is also asked. Short
  * against the 8 s request bound, long against a working node's answer (0.52
  * s cold across the WAN, measured): a guess, and it only spends a request.

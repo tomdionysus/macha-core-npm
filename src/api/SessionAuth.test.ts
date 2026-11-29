@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mintSession, mintSessionAnyNode, revokeSessionAnyNode, SESSION_HEDGE_MS, SessionAuthError, validateSessionAnyNode } from './SessionAuth.js';
+import { mintSession, mintSessionAnyNode, revokeSessionAnyNode, SESSION_HEDGE_MS, SessionAuthError, tokenVerdictAnyNode, validateSessionAnyNode } from './SessionAuth.js';
 import { bootstrapEndpoints, EndpointRegistry } from '../cluster/EndpointRegistry.js';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './httpCompat.js';
 import { MachaConnectionError } from './serverConnection.js';
@@ -468,5 +468,33 @@ describe('minting with nothing configured', () => {
     })));
 
     await expect(mintSession('http://node.test')).rejects.toBeInstanceOf(MachaConnectionError);
+  });
+});
+
+describe('tokenVerdictAnyNode', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const record = () => new Response(JSON.stringify({ roles: ['media_viewer'] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const refused = () => new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'a valid session bearer token is required' } }), { status: 401 });
+
+  it('takes any node accepting the token over another refusing it, whichever answers first', async () => {
+    // The node that refused is often the first to answer again.
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => (String(url).startsWith('http://a') ? refused() : record())));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    await expect(tokenVerdictAnyNode(registry, 'token')).resolves.toBe('accepted');
+  });
+
+  it('says refused only when every node that answered refused it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
+      if (String(url).startsWith('http://c')) throw new TypeError('down');
+      return refused();
+    }));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b', 'http://c']));
+    await expect(tokenVerdictAnyNode(registry, 'token')).resolves.toBe('refused');
+  });
+
+  it('says unknown when no node answered', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('down'); }));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    await expect(tokenVerdictAnyNode(registry, 'token')).resolves.toBe('unknown');
   });
 });

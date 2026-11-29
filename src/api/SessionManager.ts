@@ -2,7 +2,8 @@ import { machaCoreKey } from '../runtime/storageKeys.js';
 import { readAdopted } from '../state/storage.js';
 import { machaHost } from '../runtime/host.js';
 import type { StorageLike } from '../state/storage.js';
-import { isSessionRefusal, mintSessionAnyNode, revokeSessionAnyNode, SessionAuthError, validateSessionAnyNode, type Session, type SessionCredentials } from './SessionAuth.js';
+import { isSessionRefusal, mintSessionAnyNode, revokeSessionAnyNode, SessionAuthError, tokenVerdictAnyNode, validateSessionAnyNode, type Session, type SessionCredentials, type TokenVerdict } from './SessionAuth.js';
+import { createClientLogger } from '../diagnostics/ClientLog.js';
 import type { CurrentSession, UserRole } from './UsersApi.js';
 import { mergeRequestHeaders } from './httpCompat.js';
 import { MachaConnectionError, reportClusterReachable, reportClusterUnreachable } from './serverConnection.js';
@@ -75,6 +76,15 @@ const REFRESH_SAFETY_MARGIN_MS = 30_000;
  * this, rather than scheduled as one timer for the full remaining duration.
  */
 const MAX_TIMER_DELAY_MS = 24 * 60 * 60 * 1000;
+
+/** The node a request went to, for a log: the origin and nothing after it. */
+function requestOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return 'unknown';
+  }
+}
 
 /** Everything an API client needs to make an authenticated request, nothing more. */
 export interface AuthenticatedFetch {
@@ -269,6 +279,9 @@ export class SessionManager implements AuthenticatedFetch {
   /** Whether `start()` has ever run, so a teardown is distinguishable from a cold start. */
   private started = false;
   private readonly listeners = new Set<() => void>();
+  /** The cluster's verdict on a refused token, while it is being asked. */
+  private verdict: { token: string; answer: Promise<TokenVerdict> } | undefined;
+  private readonly log = createClientLogger('session');
 
   constructor(private readonly storageOverride?: StorageLike) {}
 
@@ -571,17 +584,48 @@ export class SessionManager implements AuthenticatedFetch {
     const sent = this.token;
     const response = await this.send(url, init, sent);
     if (response.status !== 401 || sent === undefined) return response;
-    // A node has refused this token, so it has stopped being a credential.
-    // Dropped here rather than replaced when the mint lands, because
-    // `authorization()` answers from `this.token` and only waits when it is
-    // undefined: leaving it in place hands a native player, for the whole
-    // length of the re-mint, exactly the token that has just been rejected.
+    // One node refusing a token is not the cluster refusing it. A node that
+    // missed a session's broadcast and its gossip window never learns it, and
+    // answers 401 to a token every other node accepts; dropping it here turned
+    // one such node into a sign-out (Tizen, 2026-11-29). So the cluster is
+    // asked first, and the token is kept unless every node that answers
+    // refuses it. The 401 goes back to the caller, whose walk moves on to a
+    // node that knows the session (`retryableEndpointFailure`).
+    if (this.token === sent && this.registry) {
+      const verdict = await this.verdictFor(sent);
+      if (verdict !== 'refused') {
+        this.log.warn('token-refused-by-one-node', { url: requestOrigin(url), verdict });
+        return response;
+      }
+    }
+    // Every node that answered refused this token, so it has stopped being a
+    // credential. Dropped here rather than replaced when the mint lands,
+    // because `authorization()` answers from `this.token` and only waits when
+    // it is undefined: leaving it in place hands a native player, for the
+    // whole length of the re-mint, exactly the token that has been rejected.
     const rejectedIsCurrent = this.token === sent;
     if (rejectedIsCurrent) this.token = undefined;
     await (rejectedIsCurrent ? this.mint() : this.inFlight ?? Promise.resolve());
     const current = this.token;
     if (current === undefined || current === sent) return response;
     return this.send(url, init, current);
+  }
+
+  /**
+   * The cluster's verdict on a token a node refused, one question per token.
+   *
+   * Coalesced because a refusal rarely comes alone: a failover's admission and
+   * its release, or every request of a screen, can all meet the same node.
+   */
+  private verdictFor(token: string): Promise<TokenVerdict> {
+    if (this.verdict?.token === token) return this.verdict.answer;
+    const registry = this.registry;
+    if (!registry) return Promise.resolve('unknown');
+    const answer = tokenVerdictAnyNode(registry, token).finally(() => {
+      if (this.verdict?.answer === answer) this.verdict = undefined;
+    });
+    this.verdict = { token, answer };
+    return answer;
   }
 
   private send(url: string, init: RequestInit, token: string | undefined): Promise<Response> {
