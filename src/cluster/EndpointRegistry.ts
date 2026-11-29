@@ -1019,6 +1019,19 @@ export class EndpointRegistry {
   }
 
   /**
+   * Every endpoint that reaches the same node as `endpointIdValue`, itself
+   * included: the set a failover leaves when it means to leave the machine.
+   * Just the endpoint itself where its node is not yet learnt, because
+   * guessing from the address can merge two nodes that are not one.
+   */
+  sameNodeEndpointIds(endpointIdValue: string): string[] {
+    const nodeId = this.endpoints.find((endpoint) => endpoint.id === endpointIdValue)?.nodeId;
+    if (!nodeId) return [endpointIdValue];
+    const ids = this.endpoints.filter((endpoint) => endpoint.nodeId === nodeId).map((endpoint) => endpoint.id);
+    return ids.includes(endpointIdValue) ? ids : [endpointIdValue, ...ids];
+  }
+
+  /**
    * The best rate any node has measured for transcoding this kind of video
    * source, or undefined where none has measured it. The best, not this
    * node's: which node serves is decided at create, after the choice, and a

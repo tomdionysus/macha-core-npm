@@ -257,6 +257,34 @@ describe('ClusterPlaybackResolver', () => {
     ]);
   });
 
+  it('fails over to another node, not to another address of the node it left', async () => {
+    // Tizen, 2026-11-29: the registry held http://10.44.1.50:7438 and
+    // https://macnessa.macha.network, one node, and a failover from the first
+    // went to the second.
+    const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() === 'DELETE') return new Response(null, { status: 204 });
+      const target = String(url);
+      const id = target.startsWith('http://b') ? 'session-b' : 'session-a';
+      return new Response(JSON.stringify(wireSession(id)), { status: 201, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a-lan', 'https://a.example', 'http://b']));
+    registry.applyAdvertisement([
+      { nodeId: 'node-a', apiBaseUrls: ['http://a-lan', 'https://a.example'] },
+      { nodeId: 'node-b', apiBaseUrls: ['http://b'] },
+    ]);
+    const resolver = new ClusterPlaybackResolver(registry);
+
+    const first = await resolver.resolve(media, capabilities, undefined, { mode: 'direct' });
+    expect(first.endpoint?.id).toBe('http://a-lan');
+    const second = await resolver.failover(first, media, capabilities, 21_000, { mode: 'direct' });
+
+    expect(second.endpoint?.id).toBe('http://b');
+    expect(registry.sameNodeEndpointIds('http://a-lan')).toEqual(['http://a-lan', 'https://a.example']);
+    // Health stays per address: only the door that failed is charged.
+    expect(registry.snapshot().find((entry) => entry.endpoint.id === 'https://a.example')?.health).not.toBe('unreachable');
+  });
+
   it('retries a recovered node rather than the one node it has not excluded yet', async () => {
     // "Is the candidate list empty" only answers this correctly in a two-node
     // cluster, and two nodes is not the cluster. With three, a node cooling

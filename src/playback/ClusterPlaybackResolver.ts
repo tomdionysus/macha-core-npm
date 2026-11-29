@@ -283,7 +283,8 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     if (preparedAlternate) {
       const owned = this.sessions.get(preparedAlternate.sessionId);
       if (owned
-        && owned.endpoint.id !== failedSession.endpoint?.id
+        && !(failedSession.endpoint
+          && this.registry.sameNodeEndpointIds(failedSession.endpoint.id).includes(owned.endpoint.id))
         && preparedAlternate.mediaId === failedSession.mediaId
         && interchangeableGeneration(preparedAlternate, failedSession)) {
         this.registry.recordSuccess(owned.endpoint.id);
@@ -455,7 +456,7 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     if (this.registry.candidates(this.failedGenerationEndpoints).some((candidate) => candidate.ready)) {
       return this.failedGenerationEndpoints;
     }
-    const current = new Set(failedSession.endpoint ? [failedSession.endpoint.id] : []);
+    const current = new Set(failedSession.endpoint ? this.registry.sameNodeEndpointIds(failedSession.endpoint.id) : []);
     this.log.warn('generation-exclusion-relaxed', {
       excluded: [...this.failedGenerationEndpoints],
       stillExcluded: [...current],
@@ -802,7 +803,8 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
   ): Promise<PlaybackSession | undefined> {
     if (!activeSession.endpoint) return undefined;
     const excluded = new Set(this.failedGenerationEndpoints);
-    excluded.add(activeSession.endpoint.id);
+    // An alternate on another door to the same node is no alternate.
+    for (const id of this.registry.sameNodeEndpointIds(activeSession.endpoint.id)) excluded.add(id);
     try {
       const alternate = await this.create(
         media,
@@ -1093,8 +1095,17 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     });
   }
 
+  /**
+   * Charge the address that failed, and leave its node for this generation.
+   *
+   * Health stays per address: a LAN path and a public path to one box can fail
+   * apart. But the generation moves off the machine, every door to it, or a
+   * failover from `http://10.44.1.50:7438` "moves" to
+   * `https://macnessa.macha.network`, the node it has just left (Tizen,
+   * 2026-11-29).
+   */
   recordEndpointFailure(endpointId: string): void {
-    this.failedGenerationEndpoints.add(endpointId);
+    for (const id of this.registry.sameNodeEndpointIds(endpointId)) this.failedGenerationEndpoints.add(id);
     this.registry.recordFailure(endpointId);
   }
 
