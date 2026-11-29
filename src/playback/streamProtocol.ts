@@ -65,6 +65,13 @@ export const PRODUCED_POLL_INTERVAL_MS = 500;
  * `max_video_transcodes` is 1) for as long as the tab is open. The reaping is
  * correct behaviour. What a client owes is to notice on the way back.
  *
+ * **One exception, for remux only:** a player that cannot double buffer
+ * (`Player.needsPipelineKeptWarm`, Samsung Tizen) cannot notice on the way
+ * back, so core keeps a paused remux session's pipeline warm for it (Tom,
+ * 2026-11-29). A remux copies the video, so it holds no video transcode
+ * slot. A transcode still gets
+ * nothing.
+ *
  * **It is the server's default, and the node states its own** as
  * `session_idle_ms` on `/api/v1/status`. Core does not read it, deliberately:
  * nothing here should be timing against a session's erasure, and the

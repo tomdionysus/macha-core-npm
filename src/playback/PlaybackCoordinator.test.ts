@@ -5003,3 +5003,86 @@ describe('the session liveness check while playing', () => {
     }
   });
 });
+
+/**
+ * Tom, 2026-11-29: a player that cannot double buffer (Samsung Tizen) gets a
+ * paused remux session's pipeline kept warm. Remux only, and only for it.
+ */
+describe('keeping a paused remux pipeline warm for a player that cannot double buffer', () => {
+  const remux = (pipelineIdleMs?: number, mode: 'remux' | 'transcode' = 'remux') => {
+    const base = session({ mode });
+    return session({
+      mode,
+      source: { ...base.source, url: 'http://a/api/v1/playback/stream/s1/index.m3u8?sig=x', budgets: { deadlineMs: 1, segmentHoldMs: 1, ...(pipelineIdleMs !== undefined ? { pipelineIdleMs } : {}) } },
+    });
+  };
+
+  async function paused(initial: PlaybackSession, keptWarm: boolean) {
+    const player = new FakePlayer();
+    if (keptWarm) Object.defineProperty(player, 'needsPipelineKeptWarm', { value: true });
+    const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: resolver(initial), capabilities: async () => capabilities(), initialPositionMs: 0 });
+    await coordinator.start();
+    coordinator.setPaused(true);
+    return { coordinator, player };
+  }
+
+  function playlistFetches(fetchMock: ReturnType<typeof vi.fn>): number {
+    return fetchMock.mock.calls.filter(([url]) => String(url).includes('index.m3u8')).length;
+  }
+
+  it('fetches the playlist every half pipeline_idle_ms while paused, and stops on resume', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response('#EXTM3U', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const { coordinator } = await paused(remux(60_000), true);
+
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(playlistFetches(fetchMock)).toBe(0);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(playlistFetches(fetchMock)).toBe(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(playlistFetches(fetchMock)).toBe(3);
+
+      coordinator.setPaused(false);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(playlistFetches(fetchMock)).toBe(3);
+      await coordinator.close();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends nothing for a player that can double buffer, for a transcode, or when the node states no pipeline_idle_ms', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response('#EXTM3U', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      for (const [initial, keptWarm] of [[remux(60_000), false], [remux(60_000, 'transcode'), true], [remux(undefined), true]] as const) {
+        const { coordinator } = await paused(initial, keptWarm);
+        await vi.advanceTimersByTimeAsync(300_000);
+        await coordinator.close();
+      }
+      expect(playlistFetches(fetchMock)).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops on close', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response('#EXTM3U', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const { coordinator } = await paused(remux(60_000), true);
+      await coordinator.close();
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(playlistFetches(fetchMock)).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});

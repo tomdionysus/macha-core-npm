@@ -1179,6 +1179,10 @@ export class PlaybackCoordinator {
   private livenessTimer?: ReturnType<typeof setTimeout>;
   /** The check in flight, aborted on close. */
   private livenessProbe?: AbortController;
+  /** The next playlist fetch for a paused remux session; see `Player.needsPipelineKeptWarm`. */
+  private warmthTimer?: ReturnType<typeof setTimeout>;
+  /** The fetch in flight, aborted on resume and on close. */
+  private warmthFetch?: AbortController;
 
   /**
    * When the last player event landed, on the duration clock.
@@ -1936,6 +1940,7 @@ export class PlaybackCoordinator {
     this.livenessTimer = undefined;
     this.livenessProbe?.abort(abortError('Playback coordinator closed'));
     this.livenessProbe = undefined;
+    this.stopPausedWarmth();
     // Only a decision, never a session; see `discardPendingReplacement`. The
     // shape this replaced had a live generation here holding the node's only
     // transcode slot, which had to be closed explicitly or leaked for thirty
@@ -2089,10 +2094,68 @@ export class PlaybackCoordinator {
     // A paused element reports nothing and owes nothing: its runway is not
     // being spent. Disarmed on pause, restarted on resume.
     this.armPendingReplacementGuard();
+    if (paused) this.schedulePausedWarmth();
+    else this.stopPausedWarmth();
     this.log.info(paused ? 'pause-intent' : 'play-intent', {
       sessionId: this.snapshot.session?.sessionId,
       positionMs: intent.positionMs,
     });
+  }
+
+  /**
+   * While paused, fetch a remux session's playlist every half
+   * `pipeline_idle_ms`, so the node does not reclaim its pipeline under a
+   * player that cannot recover from that; see `Player.needsPipelineKeptWarm`.
+   *
+   * Each tick reads the session core owns at that moment, so a failover or
+   * regeneration during the pause is followed, and a transcode or Direct Play
+   * source gets nothing. A node that does not state `pipeline_idle_ms` gets
+   * nothing either: core holds no copy of the figure. A failed fetch is not
+   * evidence about anything; the next tick tries again, and resuming is
+   * where a node that is really gone gets noticed.
+   */
+  private schedulePausedWarmth(): void {
+    this.stopPausedWarmth();
+    if (this.disposed || !this.options.player.needsPipelineKeptWarm) return;
+    const session = this.serverSession ?? this.snapshot.session;
+    const idleMs = session?.source.budgets?.pipelineIdleMs;
+    if (!session || session.mode !== 'remux') return;
+    if (idleMs === undefined || !Number.isFinite(idleMs) || idleMs <= 0) {
+      this.log.warn('paused-warmth-unavailable', { sessionId: session.sessionId, reason: 'pipeline_idle_ms not stated' });
+      return;
+    }
+    this.warmthTimer = setTimeout(() => {
+      this.warmthTimer = undefined;
+      void this.warmPausedPipeline().finally(() => {
+        if (!this.disposed && this.snapshot.intent.paused) this.schedulePausedWarmth();
+      });
+    }, idleMs / 2);
+  }
+
+  private async warmPausedPipeline(): Promise<void> {
+    const session = this.serverSession ?? this.snapshot.session;
+    if (this.disposed || !this.snapshot.intent.paused || !session || session.mode !== 'remux') return;
+    const controller = new AbortController();
+    this.warmthFetch = controller;
+    try {
+      // The signed playlist URL carries its own authority: no header needed.
+      const response = await fetch(session.source.url, { cache: 'no-store', signal: controller.signal });
+      // Read to the end: a playlist is small, and an unread body can hold the
+      // connection on some native fetch implementations.
+      await response.text().catch(() => undefined);
+      this.log.debug('paused-warmth', { sessionId: session.sessionId, status: response.status });
+    } catch (error) {
+      if (!controller.signal.aborted) this.log.debug('paused-warmth-failed', { sessionId: session.sessionId, error });
+    } finally {
+      if (this.warmthFetch === controller) this.warmthFetch = undefined;
+    }
+  }
+
+  private stopPausedWarmth(): void {
+    if (this.warmthTimer !== undefined) clearTimeout(this.warmthTimer);
+    this.warmthTimer = undefined;
+    this.warmthFetch?.abort(abortError('Playback resumed or closed'));
+    this.warmthFetch = undefined;
   }
 
   seek(positionMs: number): boolean {
@@ -2764,6 +2827,9 @@ export class PlaybackCoordinator {
     ahead = false,
   ): void {
     if (this.disposed) return;
+    // A source that arrives during a pause is kept warm from now, not from the
+    // next pause.
+    if (this.snapshot.intent.paused) this.schedulePausedWarmth();
     // Catalogue profiling may already have prepared the reusable player. The
     // session supplies the same facts authoritatively and completes that setup
     // without introducing another awaited step in source activation.

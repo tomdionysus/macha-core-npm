@@ -161,6 +161,27 @@ export interface Player {
    * before.
    */
   readonly needsProducedSource?: boolean;
+  /**
+   * Whether this player cannot double buffer, so core must keep a paused remux
+   * session's pipeline warm.
+   *
+   * A node reclaims a pipeline after `pipeline_idle_ms` with no stream request
+   * (60 s), and a paused player asks for nothing. A player that can prepare a
+   * replacement beside the source it presents recovers from that on resume. One
+   * that cannot asks for segments the node no longer has, gets `404`s it does
+   * not report, and freezes until the stall watchdog fails over: Samsung Tizen,
+   * 2026-11-29, 21 segment `404`s after an 80 s pause. For such a player core
+   * fetches a paused remux session's playlist every half `pipeline_idle_ms`,
+   * which is stream activity to the node (server `docs/streaming.md`).
+   *
+   * **Remux only, and only for a player that declares this** (Tom,
+   * 2026-11-29: "only valid for tizen, because it can't double buffer"). A
+   * transcode is never kept warm: its session holds the node's only video
+   * transcode slot, and a viewer who paused and walked away would pin it; see
+   * `SERVER_SESSION_IDLE_MS`. Opt-in, and absent means no: every other player
+   * sends nothing while paused, as before.
+   */
+  readonly needsPipelineKeptWarm?: boolean;
   /** Unbind presentation without changing playback/resource ownership. */
   detachHost?(): void;
   /** Final player destruction. This is resource-destructive. */
