@@ -150,12 +150,28 @@ export async function mintSession(baseUrl: string, credentials?: SessionCredenti
   const expiresAtMs = typeof record?.expires_unix_ms === 'number' ? record.expires_unix_ms : undefined;
   if (!token || expiresAtMs === undefined) throw new SessionAuthError('Server returned a malformed session response.');
   const username = typeof record?.username === 'string' ? record.username : undefined;
+  const renewableUntilMs = sessionInstant(record, 'renewable_until');
   return {
     token,
     expiresAtMs,
+    ...(renewableUntilMs !== undefined ? { renewableUntilMs } : {}),
     ...(username !== undefined ? { username } : {}),
     ...(sessionRoles(record) !== undefined ? { roles: sessionRoles(record)! } : {}),
   };
+}
+
+/**
+ * A session instant in unix ms, under its `_unix_ms` name (the server's
+ * convention, as `expires_unix_ms`) or its bare name (as server 0.98.0's
+ * renewal contract was written: `expires_at`, `renewable_until`). Either is
+ * read until the server confirms which it sends.
+ */
+function sessionInstant(record: Record<string, unknown> | undefined, name: 'expires_at' | 'renewable_until'): number | undefined {
+  const unixName = name === 'expires_at' ? 'expires_unix_ms' : 'renewable_until_unix_ms';
+  for (const value of [record?.[unixName], record?.[name]]) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return undefined;
 }
 
 /**
@@ -339,13 +355,13 @@ export async function renewSessionAnyNode(registry: EndpointRegistry, token: str
       }
       if (response.ok) {
         const record = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
-        const expiresAtMs = record.expires_at;
-        if (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs)) {
+        const expiresAtMs = sessionInstant(record, 'expires_at');
+        if (expiresAtMs === undefined) {
           lastError = new SessionAuthError('A renewal answered with no expiry.', 502, 'invalid_response');
           continue;
         }
-        const until = record.renewable_until;
-        return { expiresAtMs, ...(typeof until === 'number' && Number.isFinite(until) ? { renewableUntilMs: until } : {}) };
+        const until = sessionInstant(record, 'renewable_until');
+        return { expiresAtMs, ...(until !== undefined ? { renewableUntilMs: until } : {}) };
       }
       const { message, code, detail } = parseErrorEnvelope(body, `HTTP ${response.status}`);
       const refusal = new SessionAuthError(`Could not renew the session: ${message}`, response.status, code, detail);

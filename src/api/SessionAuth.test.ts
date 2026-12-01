@@ -556,3 +556,22 @@ describe('renewSessionAnyNode (server 0.98.0)', () => {
       .rejects.toMatchObject({ status: 401 });
   });
 });
+
+describe('session instants under either name', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads a renewal and a mint in the server _unix_ms names, and the mint keeps its renewable limit', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ status: 'ok', expires_unix_ms: 7_000, renewable_until_unix_ms: 9_000 }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )));
+    await expect(renewSessionAnyNode(new EndpointRegistry(bootstrapEndpoints(['http://a'])), 't'))
+      .resolves.toEqual({ expiresAtMs: 7_000, renewableUntilMs: 9_000 });
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ token: 'tok', expires_unix_ms: 7_000, renewable_until: 9_000 }),
+      { status: 201, headers: { 'Content-Type': 'application/json' } },
+    )));
+    await expect(mintSession('http://a')).resolves.toMatchObject({ token: 'tok', expiresAtMs: 7_000, renewableUntilMs: 9_000 });
+  });
+});
