@@ -85,7 +85,6 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 
 ## Core to build or settle
 
-- **Continue Watching is not per account.** The Android TV client measured that `signOut` clears only the session key, so the next account sees the last one's history. The fix is in core's storage. Not yet looked at.
 - **Reading positions are local only**, until the server's per-user media state (`/api/v1/users/me/media/{id}`) lands. A stored `itemId` may name a book whose id changed on a rescan; `mediaId` stays good.
 - **A representation change lands the viewer where they clicked**, not where they are when the new generation arrives (11.5 s of negotiation meant an 11.4 s jump back). Arrival-point placement is the general fix. *(archive)*
 - **The replacement is built at the viewer's position, not the arrival point**, and `REPLACEMENT_LEAD_TIME_MS`'s docblock says the opposite. *(archive)*
@@ -107,6 +106,8 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **The low-priority register** and the coverage gaps, grouped by area. *(archive: "Low: the register", "Coverage")*
 
 ## With the clients
+
+- **The viewer's stores are per account** (`5be221e`, on `develop`, unreleased; Tom, 2026-12-01). `ContinueWatchingStore`, `ReadingPositionStore`, `PlaybackQueueStore`, `PlaylistStore` and `MusicPlaylistStore` take the session's `username` second, and a host builds new ones when the account changes. The device's existing data goes to the first named account to read it. Every client constructs these stores, so each must pass the account; none told yet.
 
 - **The `ByteUsage` cut breaks two compiles.** The web (`StatusScreen.tsx:314,363-364,724-725`) and the phone (`app/status.tsx:120`) pass the figures to `formatBytes`; each must handle null and not show it as zero. The Android TV and Tizen status screens do not read them. Neither session was running on 2026-11-29: tell each when one is.
 - **0.95.3 and 0.95.4 to the web, phone and Android TV** (Tizen told 2026-11-29): see *Server changes* above.
