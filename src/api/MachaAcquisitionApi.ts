@@ -1,7 +1,10 @@
+import { FAILED_FILES_PRESENT_CODE } from './AcquisitionApi.js';
 import type {
   AcquisitionApi,
   AcquisitionSnapshot,
   AcquisitionSource,
+  ClearFailedFile,
+  ClearOptions,
   IngestAddOptions,
   IngestAddResult,
   IngestJob,
@@ -45,6 +48,11 @@ export class MachaAcquisitionApiError extends Error {
      * download it again, clear that job first.
      */
     public readonly heldBy?: { id: string; nodeId?: string },
+    /**
+     * On `failed_files_present` (409, server 0.97.0): the files that failed
+     * to import, whose bytes a clear would delete with the owned source.
+     */
+    public readonly failedFiles?: ClearFailedFile[],
   ) {
     super(message);
     this.name = 'MachaAcquisitionApiError';
@@ -75,6 +83,40 @@ export function acquisitionError(error: unknown): MachaAcquisitionApiError | und
 /** The job already holding a torrent, from a `torrent_already_added` refusal; see `acquisitionError`. */
 export function torrentHeldBy(error: unknown): { id: string; nodeId?: string } | undefined {
   return acquisitionError(error)?.heldBy;
+}
+
+/** The files a `failed_files_present` refusal lists; see `AcquisitionApi.clearIngest`. */
+export function clearFailedFiles(error: unknown): ClearFailedFile[] | undefined {
+  return acquisitionError(error)?.failedFiles;
+}
+
+/** The `failed_files` of a `failed_files_present` refusal, dropping any entry without an index. */
+function failedFiles(record: Record<string, unknown>): ClearFailedFile[] {
+  // At the top level as the server's notice gives it, or inside `error` where
+  // the common envelope puts such fields, so either placement reads the same.
+  const nested = record.error && typeof record.error === 'object' ? record.error as Record<string, unknown> : {};
+  const list = Array.isArray(record.failed_files) ? record.failed_files : nested.failed_files;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((entry): ClearFailedFile[] => {
+    const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    if (typeof item.index !== 'number') return [];
+    return [{
+      index: item.index,
+      source_path: typeof item.source_path === 'string' ? item.source_path : '',
+      error_code: typeof item.error_code === 'string' ? item.error_code : null,
+      error: typeof item.error === 'string' ? item.error : null,
+    }];
+  });
+}
+
+/** The request for a clear: no body unless the person has answered. */
+function clearInit(options?: ClearOptions): RequestInit {
+  if (options?.source === undefined) return { method: 'POST' };
+  return {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: options.source }),
+  };
 }
 
 /** The `sources` of a job list (0.64.0), or none from an older node. */
@@ -206,15 +248,15 @@ export class MachaAcquisitionApi implements AcquisitionApi {
   cancelIngestFile(jobId: string, index: number): Promise<IngestJob> { return this.ingestFileAction(jobId, index, 'cancel'); }
   resumeIngest(id: string): Promise<IngestJob> { return this.ingestAction(id, 'resume'); }
   cancelIngest(id: string): Promise<IngestJob> { return this.ingestAction(id, 'cancel'); }
-  async clearIngest(id: string): Promise<void> {
-    await this.request<ClearEnvelope>(`/api/v1/ingest/jobs/${encodeURIComponent(id)}/clear`, { method: 'POST' });
+  async clearIngest(id: string, options?: ClearOptions): Promise<void> {
+    await this.request<ClearEnvelope>(`/api/v1/ingest/jobs/${encodeURIComponent(id)}/clear`, clearInit(options));
   }
   pauseTorrent(id: string): Promise<TorrentJob> { return this.torrentAction(id, 'pause'); }
   resumeTorrent(id: string): Promise<TorrentJob> { return this.torrentAction(id, 'resume'); }
   retryTorrent(id: string): Promise<TorrentJob> { return this.torrentAction(id, 'retry'); }
   cancelTorrent(id: string): Promise<TorrentJob> { return this.torrentAction(id, 'cancel'); }
-  async clearTorrent(id: string): Promise<void> {
-    await this.request<ClearEnvelope>(`/api/v1/torrents/jobs/${encodeURIComponent(id)}/clear`, { method: 'POST' });
+  async clearTorrent(id: string, options?: ClearOptions): Promise<void> {
+    await this.request<ClearEnvelope>(`/api/v1/torrents/jobs/${encodeURIComponent(id)}/clear`, clearInit(options));
   }
 
   private ingestAction(id: string, action: 'pause' | 'resume' | 'cancel'): Promise<IngestJob> {
@@ -269,6 +311,7 @@ export class MachaAcquisitionApi implements AcquisitionApi {
     const heldBy = parsed.code === TORRENT_ALREADY_ADDED_CODE && typeof record.id === 'string'
       ? { id: record.id, ...(typeof record.node_id === 'string' ? { nodeId: record.node_id } : {}) }
       : undefined;
-    throw new MachaAcquisitionApiError(`Macha acquisition request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail, parsed.reason, heldBy);
+    const failed = parsed.code === FAILED_FILES_PRESENT_CODE ? failedFiles(record) : undefined;
+    throw new MachaAcquisitionApiError(`Macha acquisition request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail, parsed.reason, heldBy, failed);
   }
 }

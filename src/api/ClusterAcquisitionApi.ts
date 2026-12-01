@@ -1,4 +1,4 @@
-import type { AcquisitionApi, AcquisitionSnapshot, IngestAddOptions, IngestAddResult, IngestJob, IngestJobDetail, TorrentAddOptions, TorrentAddResult, TorrentJob, TorrentJobUpdate, TorrentNodes } from './AcquisitionApi.js';
+import type { AcquisitionApi, AcquisitionSnapshot, ClearOptions, IngestAddOptions, IngestAddResult, IngestJob, IngestJobDetail, TorrentAddOptions, TorrentAddResult, TorrentJob, TorrentJobUpdate, TorrentNodes } from './AcquisitionApi.js';
 import type { MachaEndpoint } from '../cluster/EndpointRegistry.js';
 import { ClusterEndpointRouter } from '../cluster/endpointRouting.js';
 import { MachaAcquisitionApi } from './MachaAcquisitionApi.js';
@@ -18,12 +18,12 @@ export class ClusterAcquisitionApi implements AcquisitionApi {
   cancelIngestFile(jobId: string, index: number): Promise<IngestJob> { return this.write((api) => api.cancelIngestFile(jobId, index)); }
   resumeIngest(id: string): Promise<IngestJob> { return this.write((api) => api.resumeIngest(id)); }
   cancelIngest(id: string): Promise<IngestJob> { return this.write((api) => api.cancelIngest(id)); }
-  clearIngest(id: string): Promise<void> { return this.write((api) => api.clearIngest(id)); }
+  clearIngest(id: string, options?: ClearOptions): Promise<void> { return this.write((api) => api.clearIngest(id, options)); }
   pauseTorrent(id: string): Promise<TorrentJob> { return this.write((api) => api.pauseTorrent(id)); }
   resumeTorrent(id: string): Promise<TorrentJob> { return this.write((api) => api.resumeTorrent(id)); }
   retryTorrent(id: string): Promise<TorrentJob> { return this.write((api) => api.retryTorrent(id)); }
   cancelTorrent(id: string): Promise<TorrentJob> { return this.write((api) => api.cancelTorrent(id)); }
-  clearTorrent(id: string): Promise<void> { return this.write((api) => api.clearTorrent(id)); }
+  clearTorrent(id: string, options?: ClearOptions): Promise<void> { return this.write((api) => api.clearTorrent(id, options)); }
   updateTorrent(id: string, update: TorrentJobUpdate): Promise<TorrentJob> { return this.write((api) => api.updateTorrent(id, update)); }
   torrentNodes(): Promise<TorrentNodes> { return this.read((api) => api.torrentNodes()); }
 

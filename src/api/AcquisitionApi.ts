@@ -430,6 +430,29 @@ export interface TorrentNodes {
   defaultRemoveAfterMs?: number | null;
 }
 
+/** What to do with an owned source whose files partly failed, when clearing its job (server 0.97.0). */
+export type ClearSource = 'keep' | 'delete';
+
+export interface ClearOptions {
+  /**
+   * The person's answer to `409 failed_files_present`. Sent as the body
+   * `{"source": ...}`; any other value is the server's `400 bad_request`.
+   */
+  source?: ClearSource;
+}
+
+/** One file that failed to import, as a `failed_files_present` refusal lists it (server 0.97.0). */
+export interface ClearFailedFile {
+  index: number;
+  source_path: string;
+  error_code: string | null;
+  /** The server's own sentence, for a host that shows it. */
+  error: string | null;
+}
+
+/** `409`: clearing this job would delete an owned source with failed files. Ask, then clear with `source`. */
+export const FAILED_FILES_PRESENT_CODE = 'failed_files_present';
+
 export interface AcquisitionApi {
   snapshot(): Promise<AcquisitionSnapshot>;
   /**
@@ -470,16 +493,22 @@ export interface AcquisitionApi {
   /**
    * Clears a job. With `delete_source_on_clear` and an owned source, such as a
    * torrent's payload, the whole source goes, a failed file's bytes included,
-   * and that file can no longer be retried. A host warns before clearing a
-   * job with `files_failed > 0` (the server, 2026-11-06, from its docs and code
-   * review, not a run; it may choose to keep the source, and would announce it).
+   * and that file can no longer be retried.
+   *
+   * **From server 0.97.0 the server asks first.** A clear that would delete
+   * an owned source some of whose files failed to import is refused
+   * `409 failed_files_present` (`FAILED_FILES_PRESENT_CODE`), and
+   * `clearFailedFiles(error)` lists those files. The host asks the person
+   * and clears again with `{ source: 'keep' }` or `{ source: 'delete' }`.
+   * Without options no body is sent, and only such a job sees the 409.
    */
-  clearIngest(id: string): Promise<void>;
+  clearIngest(id: string, options?: ClearOptions): Promise<void>;
   pauseTorrent(id: string): Promise<TorrentJob>;
   resumeTorrent(id: string): Promise<TorrentJob>;
   retryTorrent(id: string): Promise<TorrentJob>;
   cancelTorrent(id: string): Promise<TorrentJob>;
-  clearTorrent(id: string): Promise<void>;
+  /** Clears a torrent job; asks first from server 0.97.0, as `clearIngest` does. */
+  clearTorrent(id: string, options?: ClearOptions): Promise<void>;
   /**
    * Changes a job's removal after completion, or its pin (0.64.0). Applied at
    * once, answering the job. A pin is changed only while the phase is
