@@ -57,6 +57,7 @@ class FakeCatalogue implements CatalogueApi {
   putArtwork(): Promise<CatalogueArtwork> { return Promise.resolve({ role: 'poster', id: 'artwork', mime_type: 'image/jpeg' }); }
   artwork(id: string, _signal?: AbortSignal): Promise<Blob> { return Promise.resolve(new Blob([id])); }
   search(): Promise<CatalogueItem[]> { return Promise.resolve([]); }
+  segments(): Promise<never> { return Promise.reject(new Error('not used')); }
   get(id: string): Promise<CatalogueItem> {
     if (id === 'show') return Promise.resolve(catalogueItem('show', 'show', { title: 'Show' }));
     if (id === 'season-1') return Promise.resolve(catalogueItem('season-1', 'season', {
@@ -382,6 +383,7 @@ describe('keeping an artwork URL byte-identical across an endpoint swap', () => 
     update: async (item) => item,
     clearMetadata: async () => undefined,
     search: async () => [],
+    segments: async () => { throw new Error('not used'); },
     putArtwork: async () => ({} as CatalogueArtwork),
     artwork: async () => ({ size: 1, type: 'image/jpeg' } as Blob),
     artworkUrls: (id) => nodes.map((node) => ({
@@ -664,6 +666,7 @@ describe('choosing the artwork host by what it costs this viewer', () => {
       update: async (item) => item,
       clearMetadata: async () => undefined,
       search: async () => [],
+      segments: async () => { throw new Error('not used'); },
       putArtwork: async () => ({} as CatalogueArtwork),
       artwork: async () => ({ size: 1, type: 'image/jpeg' } as Blob),
       artworkUrls: (id) => Object.entries(latency).map(([node, latencyMs]) => ({

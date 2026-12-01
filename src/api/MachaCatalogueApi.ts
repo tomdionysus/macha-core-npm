@@ -22,6 +22,7 @@ import type {
   ContentUrlOptions,
   KeyframeIndex,
   KeyframeStream,
+  MediaSegment,
 } from './CatalogueApi.js';
 import { machaHost } from '../runtime/host.js';
 
@@ -328,6 +329,23 @@ export class MachaCatalogueApi implements CatalogueApi {
     ]);
     const response = await this.getJson<ItemEnvelope>(`/api/v1/catalogue/search?${params}`, signal);
     return this.items(response).map((item) => this.withAbsoluteArtworkUrls(item));
+  }
+
+  async segments(mediaId: string, signal?: AbortSignal): Promise<MediaSegment[]> {
+    const response = await this.request<unknown>(
+      `/api/v1/catalogue/media/${encodeURIComponent(mediaId)}/segments`,
+      { method: 'GET', signal, cache: 'no-store' },
+    );
+    const entries = envelopeArray<unknown>(response, 'segments', (message) => new MachaApiError(message, 502, 'invalid_response'));
+    // An entry without a kind or a finite span is dropped rather than failing
+    // the list: one malformed segment should not cost the viewer the others.
+    return entries.flatMap((entry): MediaSegment[] => {
+      const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+      const { kind, start_ms: startMs, end_ms: endMs, source } = item;
+      if (typeof kind !== 'string' || typeof startMs !== 'number' || typeof endMs !== 'number') return [];
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return [];
+      return [{ kind, start_ms: startMs, end_ms: endMs, source: typeof source === 'string' ? source : 'chapter' }];
+    });
   }
 
   async putArtwork(itemId: string, role: string, mimeType: string, data: Blob): Promise<CatalogueArtwork> {

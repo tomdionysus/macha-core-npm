@@ -16,6 +16,7 @@ import type {
   KeyframeIndex,
   CatalogueItemPatch,
   CatalogueSearchFilter,
+  MediaSegment,
 } from './CatalogueApi.js';
 import { MachaApiError, MachaCatalogueApi } from './MachaCatalogueApi.js';
 import type { EndpointRegistry, MachaEndpoint } from '../cluster/EndpointRegistry.js';
@@ -108,6 +109,10 @@ export class ClusterCatalogueApi implements CatalogueApi {
 
   search(query: string, limit?: number, signal?: AbortSignal, filter?: CatalogueSearchFilter): Promise<CatalogueItem[]> {
     return this.read((api) => api.search(query, limit, signal, filter), signal);
+  }
+
+  segments(mediaId: string, signal?: AbortSignal): Promise<MediaSegment[]> {
+    return this.read((api) => api.segments(mediaId, signal), signal);
   }
 
   /**

@@ -543,3 +543,47 @@ describe('book conversion (server 0.92.1)', () => {
     expect(await api.dropConversion(ref)).toBe(false);
   });
 });
+
+describe('MachaCatalogueApi.segments (server 0.97.0)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads a file\'s segments, uncached, and drops an entry it cannot place', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+      status: 'ok',
+      media_id: 'macha:abc',
+      segments: [
+        { kind: 'intro', start_ms: 1_000, end_ms: 61_000, source: 'chapter' },
+        { kind: 'credits', start_ms: 'late', end_ms: 90_000, source: 'chapter' },
+        { kind: 'recap', start_ms: 5_000, end_ms: 5_000, source: 'chapter' },
+        { kind: 'preview', start_ms: 2_500_000, end_ms: 2_560_000 },
+      ],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new MachaCatalogueApi('http://node.test/');
+
+    await expect(api.segments('macha:abc')).resolves.toEqual([
+      { kind: 'intro', start_ms: 1_000, end_ms: 61_000, source: 'chapter' },
+      { kind: 'preview', start_ms: 2_500_000, end_ms: 2_560_000, source: 'chapter' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://node.test/api/v1/catalogue/media/macha%3Aabc/segments',
+      expect.objectContaining({ method: 'GET', cache: 'no-store' }),
+    );
+  });
+
+  it('answers an empty list when the file has none', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ status: 'ok', media_id: 'macha:abc', segments: [] })));
+    await expect(new MachaCatalogueApi('http://node.test').segments('macha:abc')).resolves.toEqual([]);
+  });
+
+  it('carries a book\'s refusal by its code, and does not walk on it', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(
+      { error: { code: 'segments_not_applicable', message: 'a book has no segments' } },
+      { status: 422 },
+    )));
+    const failure = await new MachaCatalogueApi('http://node.test').segments('macha:book').catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ status: 422, code: 'segments_not_applicable' });
+    expect(retryableEndpointFailure(failure)).toBe(false);
+  });
+});
