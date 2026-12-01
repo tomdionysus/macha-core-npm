@@ -19,6 +19,14 @@ import type { CatalogueApi } from './CatalogueApi.js';
  * (about 30 s on fi-1, 6 minutes on gbni-1), and for any file a survey could
  * not decide.
  *
+ * From 0.90.94 a node with every other holder out of reach surveys alone, so
+ * a file only an absent node holds reads `unavailable` (it read `complete`
+ * indefinitely before, fi-1 from 2026-10-13 when gbni-1 dropped out), and
+ * reads `complete` again once that node is back and surveyed. A survey a
+ * peer could not finish keeps the last known `unavailable` set rather than
+ * clearing it to `unknown`. So a title moves both ways as nodes come and go:
+ * read it fresh, never keep it (`withoutAvailability`).
+ *
  * Facts about extents being held, from each node's index of what it stores:
  * not a promise the bytes read back, and "no reachable node" is not "lost",
  * since a node that is down may hold them. The server refuses nothing on
@@ -103,6 +111,28 @@ export function availabilityMembers(value: unknown): AvailabilityMembers | undef
  */
 export function availableToPlay(item: { availability?: Availability }): boolean {
   return item.availability !== 'unavailable';
+}
+
+/**
+ * Of an item's files, the ones to choose among: the complete ones where any
+ * is, else every one not `unavailable`, else all of them. Order is kept, and
+ * which of these to play stays the caller's usual ranking.
+ *
+ * The operator, through the server, 2026-10-09: Father Ted S02E01 has a
+ * complete 1080p copy and a 720p one no online node holds a byte of, and the
+ * client chose the 720p about 120 times across both nodes, every session
+ * failing EIO on its first extent. A `partial` or `unknown` file is a
+ * fallback, and a file from a server that reports nothing counts as one, so
+ * an older server's files are chosen exactly as before. Where every file is
+ * `unavailable` they are all returned, since the title itself is then not
+ * offered (`availableToPlay`), and a caller that plays it anyway gets the
+ * node's own refusal.
+ */
+export function playableFirst<T extends { availability?: Availability }>(files: readonly T[]): readonly T[] {
+  const complete = files.filter((file) => file.availability === 'complete');
+  if (complete.length > 0) return complete;
+  const some = files.filter((file) => file.availability !== 'unavailable');
+  return some.length > 0 ? some : files;
 }
 
 /** A title's availability fields, as `MediaSummary` carries them. */

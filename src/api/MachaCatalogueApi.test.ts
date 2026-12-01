@@ -53,7 +53,7 @@ describe('MachaCatalogueApi', () => {
   it('names the server when a success body is not the envelope, and stays retryable', async () => {
     // `response.items.map` on a 200 without `items` threw `TypeError` at the
     // call site, and `retryableEndpointFailure` reads a bare `TypeError` as a
-    // transport failure — so a schema mismatch cooled the node down as though
+    // transport failure, so a schema mismatch cooled the node down as though
     // it had been unreachable, and the caller was told about `.map`.
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ results: [item] }));
     vi.stubGlobal('fetch', fetchMock);
@@ -246,7 +246,7 @@ describe('MachaCatalogueApi', () => {
 
     // The bounded-timeout wrapper composes the caller's signal into its own
     // AbortController rather than passing the same object through (no
-    // `AbortSignal.any` on the legacy browsers this app also targets) — so
+    // `AbortSignal.any` on the legacy browsers this app also targets), so
     // cancelling the caller's controller must still abort whatever signal
     // fetch actually received, even though it is no longer the same object.
     const request = api.artwork('abcd', controller.signal);
@@ -312,8 +312,8 @@ describe('artwork URL absolutization', () => {
 
   it('refuses a relative artwork URL when no node base and no host origin can absolutize it', async () => {
     // Silently returning the relative path lets it resolve against whatever
-    // the presentation layer's own origin happens to be — on React Native,
-    // nothing at all — and fails later with no evidence of why.
+    // the presentation layer's own origin happens to be (on React Native,
+    // nothing at all) and fails later with no evidence of why.
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ items: [withArtwork] }));
     vi.stubGlobal('fetch', fetchMock);
 
@@ -405,5 +405,141 @@ describe('catalogue edits and filtered search (server 0.67.0)', () => {
     expect(url.searchParams.getAll('kind')).toEqual(['movie', 'show']);
     expect(url.searchParams.get('parent')).toBe('tmdb:show:9');
     expect(url.searchParams.get('q')).toBe('plan');
+  });
+});
+
+describe('books (server 0.92.0)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('lists and searches by a book\'s author or series', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ items: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new MachaCatalogueApi('http://node.test');
+
+    await api.list('book', undefined, undefined, { author: 'author:terry-pratchett' });
+    await api.search('mort', 10, undefined, { kinds: ['book'], series: 'series:discworld' });
+
+    expect(fetchMock.mock.calls[0][0]).toBe('http://node.test/api/v1/catalogue/items?type=book&author=author%3Aterry-pratchett');
+    const search = new URL(fetchMock.mock.calls[1][0] as string);
+    expect(search.searchParams.getAll('kind')).toEqual(['book']);
+    expect(search.searchParams.get('series')).toBe('series:discworld');
+    expect(search.searchParams.has('author')).toBe(false);
+  });
+
+  it('reads one range of a file, with what the server said of its size', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('PK', {
+      status: 206,
+      headers: { 'Content-Type': 'application/epub+zip', 'Content-Range': 'bytes 0-1/5000', 'Content-Length': '2' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new MachaCatalogueApi('http://node.test');
+
+    const content = await api.content('macha:book', { range: { start: 0, end: 1 } });
+
+    expect(fetchMock.mock.calls[0][0]).toBe('http://node.test/api/v1/catalogue/media/macha%3Abook/content');
+    expect(new Headers((fetchMock.mock.calls[0][1] as RequestInit).headers).get('Range')).toBe('bytes=0-1');
+    expect(content).toMatchObject({ mediaId: 'macha:book', contentType: 'application/epub+zip', totalBytes: 5000, range: { start: 0, end: 1 } });
+    expect(await content.body.text()).toBe('PK');
+  });
+
+  it('reads a whole file without a Range, and sizes it from the response', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('%PDF-1.7', { status: 200, headers: { 'Content-Type': 'application/pdf' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const content = await new MachaCatalogueApi('http://node.test').content('macha:pdf');
+
+    expect(new Headers((fetchMock.mock.calls[0][1] as RequestInit).headers).has('Range')).toBe(false);
+    expect(content.range).toBeUndefined();
+    expect(content.totalBytes).toBe(8);
+  });
+
+  it('keeps the server\'s code on a refusal', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ error: { code: 'bad_range', message: 'no' } }, { status: 416 })));
+    await expect(new MachaCatalogueApi('http://node.test').content('macha:x', { range: { start: 9_000 } }))
+      .rejects.toMatchObject({ status: 416, code: 'bad_range' });
+  });
+
+  it('names the content URL, as an attachment when asked, needing the token', () => {
+    expect(new MachaCatalogueApi('http://node.test').contentUrls('macha:book', { download: true })).toEqual([
+      { url: 'http://node.test/api/v1/catalogue/media/macha%3Abook/content?download=1', requiresAuthorization: true },
+    ]);
+  });
+});
+
+describe('book conversion (server 0.92.1)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const wire = (status: string, extra: Record<string, unknown> = {}) => ({
+    status, media_id: 'macha:book', format: 'epub', size: null, mime_type: null, error_code: null, ...extra,
+  });
+
+  it('starts one with a PUT, and reads the wait the server asks for', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(wire('converting'), { status: 202, headers: { 'Content-Type': 'application/json', 'Retry-After': '2' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const conversion = await new MachaCatalogueApi('http://node.test').convert('macha:book', 'epub');
+
+    expect(fetchMock.mock.calls[0][0]).toBe('http://node.test/api/v1/catalogue/media/macha%3Abook/conversions/epub');
+    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('PUT');
+    expect(conversion).toEqual({
+      mediaId: 'macha:book', format: 'epub', status: 'converting', size: null, mimeType: null, errorCode: null, retryAfterMs: 2000,
+    });
+  });
+
+  it('answers a conversion that failed at once as a failed conversion, not an error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(wire('failed', { error_code: 'unsupported_source' }), { status: 422 })));
+    await expect(new MachaCatalogueApi('http://node.test').convert('macha:pdf', 'epub'))
+      .resolves.toMatchObject({ status: 'failed', errorCode: 'unsupported_source' });
+  });
+
+  it('throws any other 422 with its code', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ error: { code: 'not_a_book', message: 'no' } }, { status: 422 })));
+    await expect(new MachaCatalogueApi('http://node.test').convert('macha:film', 'epub'))
+      .rejects.toMatchObject({ status: 422, code: 'not_a_book' });
+  });
+
+  it('reads a catalogue error in the flat shape and in the common envelope alike (server 0.95.7, held)', async () => {
+    const flat = { error: 'not_a_book', message: 'not a book', kind: 'movie' };
+    const common = { status: 'not_a_book', error: { code: 'not_a_book', message: 'not a book', kind: 'movie' } };
+    for (const body of [flat, common]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(body, { status: 422 })));
+      await expect(new MachaCatalogueApi('http://node.test').convert('macha:film', 'epub'))
+        .rejects.toMatchObject({ status: 422, code: 'not_a_book', detail: 'not a book' });
+    }
+  });
+
+  it('reads a ready one\'s size and type', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(wire('ready', { size: 4096, mime_type: 'application/epub+zip' }))));
+    const conversion = await new MachaCatalogueApi('http://node.test').conversion({ mediaId: 'macha:book', format: 'epub' });
+    expect(conversion).toMatchObject({ status: 'ready', size: 4096, mimeType: 'application/epub+zip' });
+    expect(conversion.retryAfterMs).toBeUndefined();
+  });
+
+  it('reads the converted file from its own route, and keeps not_ready', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'not_ready', message: 'running' } }, { status: 409 }))
+      .mockResolvedValueOnce(new Response('PK', { status: 200, headers: { 'Content-Type': 'application/epub+zip' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new MachaCatalogueApi('http://node.test');
+    const ref = { mediaId: 'macha:book', format: 'epub' as const };
+
+    await expect(api.conversionContent(ref)).rejects.toMatchObject({ status: 409, code: 'not_ready' });
+    const content = await api.conversionContent(ref);
+
+    expect(fetchMock.mock.calls[1][0]).toBe('http://node.test/api/v1/catalogue/media/macha%3Abook/conversions/epub/content');
+    expect(await content.body.text()).toBe('PK');
+    expect(api.conversionContentUrls(ref, { download: true })).toEqual([
+      { url: 'http://node.test/api/v1/catalogue/media/macha%3Abook/conversions/epub/content?download=1', requiresAuthorization: true },
+    ]);
+  });
+
+  it('drops one, and says false when there was none', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ error: { code: 'not_found', message: 'none' } }, { status: 404 })));
+    const api = new MachaCatalogueApi('http://node.test');
+    const ref = { mediaId: 'macha:book', format: 'epub' as const };
+    expect(await api.dropConversion(ref)).toBe(true);
+    expect(await api.dropConversion(ref)).toBe(false);
   });
 });

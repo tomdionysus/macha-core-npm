@@ -2,7 +2,10 @@ import type {
   AcquisitionApi,
   AcquisitionSnapshot,
   AcquisitionSource,
+  IngestAddOptions,
+  IngestAddResult,
   IngestJob,
+  IngestJobDetail,
   IngestStatus,
   TorrentAddOptions,
   TorrentAddResult,
@@ -19,7 +22,6 @@ import { isGatewayConnectionFailure, serverUnreachable } from './serverConnectio
 
 interface IngestJobsEnvelope { jobs: IngestJob[]; }
 interface TorrentJobsEnvelope { jobs: TorrentJob[]; }
-interface IdEnvelope { id: string; }
 interface ClearEnvelope { cleared: boolean; }
 
 export class MachaAcquisitionApiError extends Error {
@@ -33,7 +35,8 @@ export class MachaAcquisitionApiError extends Error {
      * Which way the request failed, where the server says, from 0.56.0. On
      * `placement_failed` (409): `node_not_member`, `node_refused`,
      * `node_unreachable`, `node_did_not_start`, `missing_uri`, `add_failed`,
-     * or the target node's own code.
+     * `staging_unavailable` (server 0.90.80: the node's staging directory is
+     * missing), or the target node's own code.
      */
     public readonly reason?: string,
     /**
@@ -121,13 +124,25 @@ export class MachaAcquisitionApi implements AcquisitionApi {
     };
   }
 
-  async submitPath(path: string): Promise<string> {
-    const response = await this.request<IdEnvelope>('/api/v1/ingest/jobs', {
+  async submitPath(path: string, options: IngestAddOptions = {}): Promise<IngestAddResult> {
+    // No `delete_source_on_clear`: whether clearing a job deletes the source is
+    // the server's default, which leaves it (Tom, 2026-11-01).
+    const body: Record<string, unknown> = { path };
+    if (options.nodeId !== undefined) body.node_id = options.nodeId;
+    const response = await this.request<{ id: string; node_id?: unknown }>('/api/v1/ingest/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, remove_source: false }),
+      body: JSON.stringify(body),
     });
-    return response.id;
+    const nodeId = typeof response.node_id === 'string' ? response.node_id : null;
+    // A receiving node before 0.91.1 ignores `node_id` and runs the job
+    // itself, on its own filesystem, and says nothing; only the 202 shows it.
+    const ignored = options.nodeId !== undefined && nodeId !== options.nodeId;
+    return { id: response.id, nodeId, ...(ignored ? { placementIgnored: true as const } : {}) };
+  }
+
+  ingestJob(id: string): Promise<IngestJobDetail> {
+    return this.getJson(`/api/v1/ingest/jobs/${encodeURIComponent(id)}`);
   }
 
   async submitMagnet(magnet: string, options: TorrentAddOptions = {}): Promise<TorrentAddResult> {
@@ -186,6 +201,9 @@ export class MachaAcquisitionApi implements AcquisitionApi {
   }
 
   pauseIngest(id: string): Promise<IngestJob> { return this.ingestAction(id, 'pause'); }
+  pauseIngestFile(jobId: string, index: number): Promise<IngestJob> { return this.ingestFileAction(jobId, index, 'pause'); }
+  resumeIngestFile(jobId: string, index: number): Promise<IngestJob> { return this.ingestFileAction(jobId, index, 'resume'); }
+  cancelIngestFile(jobId: string, index: number): Promise<IngestJob> { return this.ingestFileAction(jobId, index, 'cancel'); }
   resumeIngest(id: string): Promise<IngestJob> { return this.ingestAction(id, 'resume'); }
   cancelIngest(id: string): Promise<IngestJob> { return this.ingestAction(id, 'cancel'); }
   async clearIngest(id: string): Promise<void> {
@@ -201,6 +219,10 @@ export class MachaAcquisitionApi implements AcquisitionApi {
 
   private ingestAction(id: string, action: 'pause' | 'resume' | 'cancel'): Promise<IngestJob> {
     return this.request(`/api/v1/ingest/jobs/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+  }
+
+  private ingestFileAction(jobId: string, index: number, action: 'pause' | 'resume' | 'cancel'): Promise<IngestJob> {
+    return this.request(`/api/v1/ingest/jobs/${encodeURIComponent(jobId)}/files/${index}/${action}`, { method: 'POST' });
   }
 
   private torrentAction(id: string, action: 'pause' | 'resume' | 'retry' | 'cancel'): Promise<TorrentJob> {
@@ -229,7 +251,7 @@ export class MachaAcquisitionApi implements AcquisitionApi {
     try {
       return await readJsonBody<T>(response);
     } catch (error) {
-      // A 200 carrying HTML — a captive portal, a proxy — used to surface as a
+      // A 200 carrying HTML (a captive portal, a proxy) used to surface as a
       // raw `SyntaxError`, which has no status, so the router read it as
       // non-retryable and the parse message reached the caller.
       if (error instanceof SyntaxError) {

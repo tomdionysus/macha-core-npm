@@ -19,6 +19,7 @@ import type {
   TitleFileUnmatch,
   ProviderMatchRef,
   ProviderSearchKind,
+  ProviderSearchOptions,
   ProviderSearchResult,
   UnmatchedDetail,
   UnmatchedFile,
@@ -44,6 +45,14 @@ export const MANAGE_WORK_TIMEOUT_MS = 30_000;
 
 const MUSICBRAINZ_RELEASE_REF = 'musicbrainz:release:';
 
+/** A `Retry-After` header in seconds, as milliseconds; the server sends `retry_after_ms` beside it. */
+function retryAfterHeaderMs(response: Response): number | undefined {
+  const header = response.headers.get('Retry-After');
+  if (header === null || header.trim() === '') return undefined;
+  const seconds = Number(header);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+}
+
 function removedIds(response: { removed_item_ids?: unknown } | undefined): string[] {
   const ids = response?.removed_item_ids;
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
@@ -66,6 +75,8 @@ export class MachaManageApiError extends Error {
     public readonly code?: string,
     /** The server's own sentence, for a host that shows it. Never core's text; `message` is for a log. */
     public readonly detail?: string,
+    /** How long until asking again may succeed, where the server says; see `ParsedErrorEnvelope.retryAfterMs`. */
+    public readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = 'MachaManageApiError';
@@ -123,11 +134,12 @@ export class MachaManageApi implements ManageApi {
     });
   }
 
-  async providerSearch(query: string, kind: ProviderSearchKind, options: { year?: number; artist?: string; limit?: number } = {}): Promise<ProviderSearchResult[]> {
+  async providerSearch(query: string, kind: ProviderSearchKind, options: ProviderSearchOptions = {}): Promise<ProviderSearchResult[]> {
     const params = queryString([
       ['q', query], ['kind', kind],
       ['year', options.year !== undefined ? String(options.year) : undefined],
-      ['artist', options.artist],
+      // One parameter on the wire: the artist for an album, the author for a book.
+      ['artist', kind === 'book' ? (options.author ?? options.artist) : options.artist],
       ['limit', options.limit !== undefined ? String(options.limit) : undefined],
     ]);
     const response = await this.request<{ results?: ProviderSearchResult[] }>(`/api/v1/manage/providers/search?${params}`, { method: 'GET' });
@@ -258,14 +270,14 @@ export class MachaManageApi implements ManageApi {
       const { body, wasJson } = await readResponseBody(response);
       if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
       const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
-      throw new MachaManageApiError(`Macha management request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail);
+      throw new MachaManageApiError(`Macha management request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail, parsed.retryAfterMs ?? retryAfterHeaderMs(response));
     }
     if (response.status === 204) return undefined as T;
     try {
       return await readJsonBody<T>(response);
     } catch (error) {
-      // A 200 that is not JSON — a captive portal or a proxy answering with
-      // HTML — used to surface as a raw `SyntaxError`, which has no status, so
+      // A 200 that is not JSON (a captive portal or a proxy answering with
+      // HTML) used to surface as a raw `SyntaxError`, which has no status, so
       // the router read it as non-retryable and the parse message was what a
       // caller got.
       if (error instanceof SyntaxError) {

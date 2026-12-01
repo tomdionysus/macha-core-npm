@@ -35,6 +35,17 @@ describe('startup status', () => {
     expect(startupSubsystems(failed).every((subsystem) => !('label' in subsystem))).toBe(true);
     expect(startupSubsystems(failed)).toHaveLength(8);
   });
+
+  it('counts data storage ready while its disks are gone, which only the flag says (server 0.93.4)', () => {
+    const allReady: ClusterStartupStatus = { ...recovering, phase: 'ready', data_storage: 'ready', cache: 'ready', retention: 'ready', metadata: 'ready', services: 'ready' };
+    const degraded: ClusterStartupStatus = { ...allReady, data_storage_degraded: true };
+
+    expect(startupPhase(degraded)).toBe('ready');
+    expect(startupReadyCount(degraded)).toBe(8);
+    expect(startupSubsystems(degraded)).toEqual(startupSubsystems(allReady));
+    expect(degraded.data_storage_degraded).toBe(true);
+    expect(allReady.data_storage_degraded).toBeUndefined();
+  });
 });
 
 describe('naming the phase a node is in', () => {

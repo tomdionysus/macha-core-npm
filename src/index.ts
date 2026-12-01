@@ -1,13 +1,13 @@
 /**
- * macha-client — the generic, platform-independent client core for Macha.
+ * macha-client: the generic, platform-independent client core for Macha.
  *
  * Everything a Macha client does that is not presentation: talking to the
  * server API families, choosing and failing over between cluster endpoints,
  * resolving and coordinating playback, and persisting client-side state.
  *
  * It has no runtime dependencies and reaches for no browser global. What it
- * genuinely needs from a host — storage, a clock, an id generator, a base
- * origin — is supplied through `configureMachaHost`; what it needs from the
+ * genuinely needs from a host (storage, a clock, an id generator, a base
+ * origin) is supplied through `configureMachaHost`; what it needs from the
  * network arrives as an `AuthenticatedFetch`. Presentation, navigation and
  * media element/view handling stay with each platform.
  */
@@ -53,6 +53,8 @@ export * from './types.js';
 // -------------------------------------------------------------------- api
 export * from './api/AcquisitionApi.js';
 export * from './api/availability.js';
+export * from './api/books.js';
+export * from './api/ingestNodes.js';
 export * from './api/CatalogueApi.js';
 export * from './api/ClusterAcquisitionApi.js';
 export * from './api/ClusterCatalogueApi.js';
@@ -116,6 +118,7 @@ export * from './state/playlist.js';
 export * from './state/savedTitle.js';
 export * from './state/artworkHedge.js';
 export * from './state/qualityPreference.js';
+export * from './state/readingPosition.js';
 export * from './state/playbackQueue.js';
 export * from './state/progressWrite.js';
 export * from './state/storage.js';

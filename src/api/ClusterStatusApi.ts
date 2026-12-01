@@ -19,6 +19,13 @@ export interface ClusterStartupStatus {
   control_plane: StartupSubsystemState;
   api: StartupSubsystemState;
   data_storage: StartupSubsystemState;
+  /**
+   * The node has disks configured and none online (server 0.93.4). `data_storage`
+   * still reads `ready`, and `startupReadyCount` counts it so, because it only
+   * says recovery finished: only this says the disks are gone. It clears when
+   * one comes back. Absent from an older node, which cannot say.
+   */
+  data_storage_degraded?: boolean;
   control_storage: StartupSubsystemState;
   cache: StartupSubsystemState;
   retention: StartupSubsystemState;
@@ -29,10 +36,18 @@ export interface ClusterStartupStatus {
   error: string | null;
 }
 
+/**
+ * A store's size, as Status reports it for a node's `storage`, `cache` and
+ * `control_storage` and the cluster's totals. With `available` false the
+ * server has no fresh reading: `used_bytes` and `free_bytes` are null, and
+ * `capacity_bytes` is null unless the node's capacity is known from
+ * membership. Never show a null as zero.
+ */
 export interface ByteUsage {
-  capacity_bytes: number;
-  used_bytes: number;
-  free_bytes: number;
+  available: boolean;
+  capacity_bytes: number | null;
+  used_bytes: number | null;
+  free_bytes: number | null;
 }
 
 export interface NodeRuntimeStatus {
@@ -47,7 +62,7 @@ export interface NodeRuntimeStatus {
    */
   cpu_cores?: number;
   /**
-   * Physical RAM on the machine, not the node's own footprint — `rss_bytes`
+   * Physical RAM on the machine, not the node's own footprint; `rss_bytes`
    * above is the process's resident set and answers a different question.
    * Optional for the same reason as `cpu_cores`: older nodes do not send it.
    *
@@ -55,7 +70,7 @@ export interface NodeRuntimeStatus {
    * comparable between machines of different sizes, total memory does not
    * make any other figure mean more: a node is not slower for having less of
    * it until it runs out, and by then `load1` is already saying so. The
-   * endpoint ranking deliberately does not read it — ranking on total memory
+   * endpoint ranking deliberately does not read it: ranking on total memory
    * would prefer a large thrashing machine to a small healthy one, which is
    * not a subtle inaccuracy but the axis voting for the wrong node.
    */
@@ -74,7 +89,7 @@ export interface NodeRuntimeStatus {
  * status call exactly as `load1` and `cpu_cores` are. No node computes these
  * for a peer, and nothing here is a cluster-wide figure.
  *
- * **Absent means the node cannot say** — it predates server 0.46.2, or it runs
+ * **Absent means the node cannot say**: it predates server 0.46.2, or it runs
  * with `streaming.enabled` false and will not honour a playback budget it does
  * not run. Never read absence as a default: a client that substitutes its own
  * number has invented one, and a number that came from nowhere is
@@ -104,7 +119,7 @@ export interface WireTranscodeRate {
 export interface NodePlaybackBudgets {
   /**
    * How long this node may take to bring a transformed stream up before it
-   * abandons the attempt — its `startup_timeout_ms`.
+   * abandons the attempt: its `startup_timeout_ms`.
    *
    * Bounds what the *node* spends: it starts when the node begins work and
    * stops when the node gives up on itself. Getting the request there and the
@@ -131,7 +146,7 @@ export interface NodePlaybackBudgets {
   transcode_rates?: WireTranscodeRate[];
   /**
    * How long this node holds a request for a fragment it has not produced yet
-   * before answering `500 segment_not_ready` — its `segment_timeout_ms`.
+   * before answering `500 segment_not_ready`: its `segment_timeout_ms`.
    *
    * A hold is the node working, not the node failing. Any client deadline that
    * expires inside one abandons a node that was about to answer.
@@ -139,7 +154,7 @@ export interface NodePlaybackBudgets {
   segment_timeout_ms?: number;
   /**
    * How long this node keeps a transcode pipeline alive with nothing pulling
-   * from it before reclaiming the engine — its `streaming.pipeline_idle_ms`.
+   * from it before reclaiming the engine: its `streaming.pipeline_idle_ms`.
    *
    * **Not the session clock.** `pipeline_idle` reclaims the *engine* while
    * `session_idle` erases the *session*, and they are half an hour apart. A
@@ -164,12 +179,19 @@ export interface ClusterNodeStatus {
   observed_at_unix_ms: number;
   live_age_ms: number | null;
   version: string;
+  /**
+   * The Dannan and Dagda libraries the node runs, in full (`0.11.1`), from its
+   * telemetry alone (server 0.95.3): null when it has sent none, absent from
+   * an older node. Display only.
+   */
+  dannan_version?: string | null;
+  dagda_version?: string | null;
   /** The operator's name for the node (server 0.70.0), or null where it has none. Display only. */
   node_name?: string | null;
   host: string;
   port: number;
   /**
-   * The URL a client dials to reach this node's HTTP API — scheme, host and
+   * The URL a client dials to reach this node's HTTP API: scheme, host and
    * optional port, never a path.
    *
    * Distinct from `host`/`port` above, which is the node's internal RPC bind
@@ -184,7 +206,7 @@ export interface ClusterNodeStatus {
    * while clients must be told HTTPS on the proxy's.
    *
    * Optional because a node predating this does not send it. It arrives absent
-   * rather than partial — the server rejects anything without `://` — so a
+   * rather than partial (the server rejects anything without `://`), so a
    * client can treat presence as sufficient and never has to guess a scheme.
    */
   api_endpoint?: string;
@@ -192,6 +214,13 @@ export interface ClusterNodeStatus {
   metadata_generation: number;
   storage: ByteUsage;
   cache: ByteUsage;
+  /**
+   * The node's control store (its metadata objects) against its limit, from
+   * fresh telemetry only (server 0.95.4); absent from an older node. A full
+   * one refuses every metadata write on its node, and one within 5% of its
+   * limit makes the cluster `degraded` with a condition saying so.
+   */
+  control_storage?: ByteUsage;
   storage_backends_online: number;
   roles: string[];
   runtime: NodeRuntimeStatus;
@@ -312,8 +341,8 @@ export interface ClusterStatusSnapshot {
    * Which node produced this response, matching an `id` in `nodes[]`.
    *
    * **The one thing a client cannot work out for itself.** Every node in
-   * `nodes[]` states an `api_endpoint`, but that is the name a node advertises
-   * — not necessarily the address the caller dialled. A client reaching a node
+   * `nodes[]` states an `api_endpoint`, but that is the name a node advertises,
+   * not necessarily the address the caller dialled. A client reaching a node
    * by a LAN address while the node advertises a DNS name had no way to learn
    * the two were one machine, so the registry held it as two nodes: counted
    * twice, offered twice in a selector, and a failover could "move" to the box
@@ -365,8 +394,13 @@ export interface NodeRepairDiagnostics {
 /** The set may grow, so keep a code this does not name. */
 export type RepairPace = 'paced' | 'running' | 'settling' | 'awaiting_credit' | 'unknown' | (string & {});
 
-/** `peer_playback` is a viewer on another node, whose links repair shares. The set may grow. */
-export type RepairPacedBy = 'playback' | 'mounted_filesystem' | 'loader' | 'peer_playback' | (string & {});
+/**
+ * The work classes repair gives way to, from server 0.90.35: `viewer`
+ * (playback and the mounted filesystem alike), `loader`, and `peer_viewer`,
+ * a viewer on another node whose links repair shares. The set may grow, so
+ * keep a code this does not name.
+ */
+export type RepairPacedBy = 'viewer' | 'loader' | 'peer_viewer' | (string & {});
 
 /** A server thread's health, as `/api/v1/status` states it from 0.63.0. */
 export interface ServerThreadStatus {

@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mintSession, mintSessionAnyNode, revokeSessionAnyNode, SESSION_HEDGE_MS, SessionAuthError, validateSessionAnyNode } from './SessionAuth.js';
+import { mintSession, mintSessionAnyNode, revokeSessionAnyNode, SESSION_HEDGE_MS, SessionAuthError, tokenVerdictAnyNode, validateSessionAnyNode } from './SessionAuth.js';
 import { bootstrapEndpoints, EndpointRegistry } from '../cluster/EndpointRegistry.js';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './httpCompat.js';
 import { MachaConnectionError } from './serverConnection.js';
 
 /**
- * A node that accepted the connection and then said nothing — the half-open
+ * A node that accepted the connection and then said nothing: the half-open
  * socket a machine that died without an RST leaves behind. It answers the
  * abort and nothing else, which is what a real fetch() does.
  */
@@ -122,7 +122,7 @@ describe('a node refusing to mint', () => {
   it('carries the server\'s own sentence and machine code, not the status line', async () => {
     // Macha answers `{ error: { code, message } }`. Read off the top level,
     // `record.message` found nothing and every refusal degraded to status
-    // plus statusText — and statusText is empty on React Native's fetch, so a
+    // plus statusText, and statusText is empty on React Native's fetch, so a
     // wrong password reached a viewer on a device as "Could not start a
     // session: 401" while the server's own sentence sat in the body.
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
@@ -141,7 +141,7 @@ describe('a node refusing to mint', () => {
     // A credential refusal is checked against a replicated table and every
     // node reaches the same verdict. An anonymous refusal is not: 403 there
     // means "this node does not allow anonymous", which is that node's own
-    // configuration. Seen mid-deployment by the Android TV client — one stale
+    // configuration. Seen mid-deployment by the Android TV client: one stale
     // node answered 403 while the rest would have minted happily, and
     // stopping at its opinion denied a session the cluster was willing to
     // grant.
@@ -177,6 +177,28 @@ describe('a node refusing to mint', () => {
       code: 'anonymous_disabled',
     });
     expect(requestsBeyondProbes(fetchMock)).toHaveLength(2);
+  });
+
+  it('keeps a refusal when an address tried after it does not answer', async () => {
+    // Reported by the Android TV client: three public nodes answering 403
+    // anonymous_disabled and a LAN address out of reach. With the LAN address
+    // tried last, its connection error replaced the refusal and the client
+    // showed "no server answered" where it should have shown sign-in.
+    const fetchMock = withLiveness(['http://a.test'], async (url) => {
+      if (url.startsWith('http://lan.test')) throw new TypeError('unreachable');
+      return new Response(
+        JSON.stringify({ error: { code: 'anonymous_disabled', message: 'anonymous access is disabled' } }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a.test', 'http://lan.test']));
+
+    await expect(mintSessionAnyNode(registry)).rejects.toMatchObject({
+      status: 403,
+      code: 'anonymous_disabled',
+    });
+    expect(requestsBeyondProbes(fetchMock)).toEqual(['http://a.test/api/v1/session', 'http://lan.test/api/v1/session']);
   });
 });
 
@@ -468,5 +490,33 @@ describe('minting with nothing configured', () => {
     })));
 
     await expect(mintSession('http://node.test')).rejects.toBeInstanceOf(MachaConnectionError);
+  });
+});
+
+describe('tokenVerdictAnyNode', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const record = () => new Response(JSON.stringify({ roles: ['media_viewer'] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const refused = () => new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'a valid session bearer token is required' } }), { status: 401 });
+
+  it('takes any node accepting the token over another refusing it, whichever answers first', async () => {
+    // The node that refused is often the first to answer again.
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => (String(url).startsWith('http://a') ? refused() : record())));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    await expect(tokenVerdictAnyNode(registry, 'token')).resolves.toBe('accepted');
+  });
+
+  it('says refused only when every node that answered refused it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => {
+      if (String(url).startsWith('http://c')) throw new TypeError('down');
+      return refused();
+    }));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b', 'http://c']));
+    await expect(tokenVerdictAnyNode(registry, 'token')).resolves.toBe('refused');
+  });
+
+  it('says unknown when no node answered', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('down'); }));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    await expect(tokenVerdictAnyNode(registry, 'token')).resolves.toBe('unknown');
   });
 });

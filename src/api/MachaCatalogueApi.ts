@@ -4,14 +4,22 @@ import { parseErrorEnvelope } from './errorEnvelope.js';
 import { isGatewayConnectionFailure, serverUnreachable } from './serverConnection.js';
 import type {
   ArtworkSource,
+  ContentRange,
   CatalogueApi,
   CatalogueArtwork,
+  CatalogueContent,
+  CatalogueConversion,
   CatalogueItem,
+  CatalogueReferenceFilter,
+  ConversionFormat,
+  ConversionRef,
+  ConversionStatus,
   CatalogueKind,
   CatalogueMediaProfile,
   CatalogueItemPatch,
   CatalogueSearchFilter,
   CatalogueStatus,
+  ContentUrlOptions,
   KeyframeIndex,
   KeyframeStream,
 } from './CatalogueApi.js';
@@ -76,6 +84,38 @@ function keyframeIndexFrom(wire: Record<string, unknown> | undefined, mediaId: s
   };
 }
 
+/** `Content-Range: bytes <start>-<end>/<total|*>`, or undefined when it does not parse. */
+function contentRange(header: string | null): { start: number; end: number; total?: number } | undefined {
+  const match = header ? /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(header.trim()) : null;
+  if (!match) return undefined;
+  return { start: Number(match[1]), end: Number(match[2]), ...(match[3] !== '*' ? { total: Number(match[3]) } : {}) };
+}
+
+const CONVERSION_STATUSES: readonly ConversionStatus[] = ['converting', 'ready', 'failed'];
+
+/**
+ * A conversion's wire body (`{status, media_id, format, size, mime_type,
+ * error_code}`), or undefined when the body is not one; `Retry-After` while
+ * it runs, in seconds on the wire.
+ */
+function conversionFrom(body: unknown, response: Response): CatalogueConversion | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const wire = body as Record<string, unknown>;
+  const status = wire.status;
+  if (typeof status !== 'string' || !CONVERSION_STATUSES.includes(status as ConversionStatus)) return undefined;
+  if (typeof wire.media_id !== 'string' || typeof wire.format !== 'string') return undefined;
+  const retryAfter = Number(response.headers.get('Retry-After') ?? Number.NaN);
+  return {
+    mediaId: wire.media_id,
+    format: wire.format as ConversionFormat,
+    status: status as ConversionStatus,
+    size: typeof wire.size === 'number' && Number.isFinite(wire.size) ? wire.size : null,
+    mimeType: typeof wire.mime_type === 'string' && wire.mime_type ? wire.mime_type : null,
+    errorCode: typeof wire.error_code === 'string' && wire.error_code ? wire.error_code : null,
+    ...(status === 'converting' && Number.isFinite(retryAfter) && retryAfter >= 0 ? { retryAfterMs: retryAfter * 1000 } : {}),
+  };
+}
+
 export class MachaCatalogueApi implements CatalogueApi {
   private readonly baseUrl: string;
 
@@ -90,8 +130,8 @@ export class MachaCatalogueApi implements CatalogueApi {
     return this.getJson('/api/v1/catalogue/status', signal);
   }
 
-  async list(kind?: CatalogueKind, parent?: string, signal?: AbortSignal): Promise<CatalogueItem[]> {
-    const query = queryString([['type', kind], ['parent', parent]]);
+  async list(kind?: CatalogueKind, parent?: string, signal?: AbortSignal, filter: CatalogueReferenceFilter = {}): Promise<CatalogueItem[]> {
+    const query = queryString([['type', kind], ['parent', parent], ['author', filter.author], ['series', filter.series]]);
     const suffix = query ? `?${query}` : '';
     const response = await this.getJson<ItemEnvelope>(`/api/v1/catalogue/items${suffix}`, signal);
     return this.items(response).map((item) => this.withAbsoluteArtworkUrls(item));
@@ -111,8 +151,8 @@ export class MachaCatalogueApi implements CatalogueApi {
       );
       if (profile === undefined || mediaProfilePending(profile)) return undefined;
       // Accept any schema the server declares from 1 upward. The profile
-      // schema grows additively — 2 added colour transfer, level and the
-      // Dolby Vision fields to the same stream objects — so pinning an exact
+      // schema grows additively (2 added colour transfer, level and the
+      // Dolby Vision fields to the same stream objects), so pinning an exact
       // version means every server upgrade silently disables opportunistic
       // player preparation on every client, with a 502 nobody sees. Fields
       // the core does not know about are ignored; fields it expects and does
@@ -190,6 +230,89 @@ export class MachaCatalogueApi implements CatalogueApi {
     });
   }
 
+  /**
+   * This node's copy of a file's bytes; see `CatalogueApi.content`. A
+   * `404 not_found` means this node cannot read it, which another may.
+   */
+  content(mediaId: string, options: { range?: ContentRange; signal?: AbortSignal } = {}): Promise<CatalogueContent> {
+    return this.readContent(this.contentPath(mediaId), mediaId, options);
+  }
+
+  /** This node's conversion; see `CatalogueApi.convert`. `endpointId` is the cluster's to set. */
+  async convert(mediaId: string, format: ConversionFormat, signal?: AbortSignal): Promise<CatalogueConversion> {
+    const response = await this.fetch(this.conversionPath(mediaId, format), 'application/json', { method: 'PUT', ...(signal ? { signal } : {}) });
+    // A conversion that failed at once answers 422 with the conversion itself,
+    // where every other 422 (`not_a_book`) carries an error envelope.
+    if (!response.ok && response.status !== 422) await this.throwResponseError(response);
+    const { body, wasJson } = await readResponseBody(response);
+    const conversion = conversionFrom(body, response);
+    if (conversion) return conversion;
+    if (response.ok) throw new MachaApiError('Macha catalogue answered a conversion with a body that is not one.', 502, 'invalid_response');
+    if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
+    const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
+    throw new MachaApiError(`Macha catalogue request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail);
+  }
+
+  async conversion(ref: ConversionRef, signal?: AbortSignal): Promise<CatalogueConversion> {
+    const response = await this.fetch(this.conversionPath(ref.mediaId, ref.format), 'application/json', { method: 'GET', ...(signal ? { signal } : {}) });
+    if (!response.ok) await this.throwResponseError(response);
+    const conversion = conversionFrom((await readResponseBody(response)).body, response);
+    if (!conversion) throw new MachaApiError('Macha catalogue answered a conversion with a body that is not one.', 502, 'invalid_response');
+    return conversion;
+  }
+
+  conversionContent(ref: ConversionRef, options: { range?: ContentRange; signal?: AbortSignal } = {}): Promise<CatalogueContent> {
+    return this.readContent(`${this.conversionPath(ref.mediaId, ref.format)}/content`, ref.mediaId, options);
+  }
+
+  conversionContentUrls(ref: ConversionRef, options: ContentUrlOptions = {}): ArtworkSource[] {
+    const path = `${this.conversionPath(ref.mediaId, ref.format)}/content${options.download ? '?download=1' : ''}`;
+    return [{ url: `${this.baseUrl}${path}`, requiresAuthorization: true }];
+  }
+
+  async dropConversion(ref: ConversionRef, signal?: AbortSignal): Promise<boolean> {
+    try {
+      await this.request<void>(this.conversionPath(ref.mediaId, ref.format), { method: 'DELETE', ...(signal ? { signal } : {}) });
+      return true;
+    } catch (error) {
+      if (error instanceof MachaApiError && error.status === 404) return false;
+      throw error;
+    }
+  }
+
+  private conversionPath(mediaId: string, format: ConversionFormat): string {
+    return `/api/v1/catalogue/media/${encodeURIComponent(mediaId)}/conversions/${encodeURIComponent(format)}`;
+  }
+
+  private async readContent(path: string, mediaId: string, options: { range?: ContentRange; signal?: AbortSignal }): Promise<CatalogueContent> {
+    const { range, signal } = options;
+    const headers: Record<string, string> = range ? { Range: `bytes=${range.start}-${range.end ?? ''}` } : {};
+    const init: RequestInit = { method: 'GET', headers, ...(signal ? { signal } : {}) };
+    const response = await this.fetch(path, '*/*', init);
+    if (!response.ok) await this.throwResponseError(response);
+    const body = await response.blob();
+    const contentType = response.headers.get('Content-Type') || body.type || 'application/octet-stream';
+    const served = response.status === 206 ? contentRange(response.headers.get('Content-Range')) : undefined;
+    const length = Number(response.headers.get('Content-Length'));
+    const totalBytes = served?.total ?? (response.status === 200 ? (Number.isFinite(length) && length > 0 ? length : body.size) : undefined);
+    return {
+      mediaId,
+      body,
+      contentType,
+      ...(totalBytes !== undefined ? { totalBytes } : {}),
+      ...(served ? { range: { start: served.start, end: served.end } } : {}),
+    };
+  }
+
+  /** This node's content URL. One entry: a node API speaks for one node. */
+  contentUrls(mediaId: string, options: ContentUrlOptions = {}): ArtworkSource[] {
+    return [{ url: `${this.baseUrl}${this.contentPath(mediaId, options)}`, requiresAuthorization: true }];
+  }
+
+  private contentPath(mediaId: string, options: ContentUrlOptions = {}): string {
+    return `/api/v1/catalogue/media/${encodeURIComponent(mediaId)}/content${options.download ? '?download=1' : ''}`;
+  }
+
   /** This node's URL for the artwork. One entry: a node API speaks for one node. */
   artworkUrls(id: string): ArtworkSource[] {
     return [{ url: `${this.baseUrl}/api/v1/catalogue/artwork/${encodeURIComponent(id)}`, requiresAuthorization: true }];
@@ -200,6 +323,8 @@ export class MachaCatalogueApi implements CatalogueApi {
       ['q', query], ['limit', String(limit)],
       ...(filter.kinds ?? []).map((kind): [string, string] => ['kind', kind]),
       ['parent', filter.parent],
+      ['author', filter.author],
+      ['series', filter.series],
     ]);
     const response = await this.getJson<ItemEnvelope>(`/api/v1/catalogue/search?${params}`, signal);
     return this.items(response).map((item) => this.withAbsoluteArtworkUrls(item));
@@ -229,8 +354,8 @@ export class MachaCatalogueApi implements CatalogueApi {
 
   /**
    * A signed artwork capability URL arrives as a bare path, meaningful only
-   * relative to the node that issued it. Absolutizing it here — the same
-   * place MachaPlaybackResolver absolutizes stream/subtitle URLs — means
+   * relative to the node that issued it. Absolutizing it here, the same
+   * place MachaPlaybackResolver absolutizes stream/subtitle URLs, means
    * every higher layer (ClusterCatalogueApi across nodes, MachaMediaApi,
    * `<img src>`) can treat it as already correct, never rediscovering which
    * node it came from. Left relative, the browser would resolve it against
@@ -242,7 +367,7 @@ export class MachaCatalogueApi implements CatalogueApi {
     // No configured node base: the same-origin deployment, where the client
     // is served by the node that issued this path. A host with no origin at
     // all (React Native) never reaches here, because it always talks to an
-    // explicit endpoint — and if it somehow did, a relative artwork URL would
+    // explicit endpoint, and if it somehow did, a relative artwork URL would
     // fail later, somewhere with no evidence of why.
     const origin = machaHost().origin;
     if (origin) return new URL(path, origin).toString();
@@ -281,8 +406,8 @@ export class MachaCatalogueApi implements CatalogueApi {
       // `202 Accepted` with Retry-After may intentionally have no body while
       // the immutable profile is being generated.
       if (response.status === 202) return undefined as T;
-      // A 200 that is not JSON at all — a captive portal or a proxy answering
-      // with HTML — used to surface as a raw `SyntaxError`, which carries no
+      // A 200 that is not JSON at all (a captive portal or a proxy answering
+      // with HTML) used to surface as a raw `SyntaxError`, which carries no
       // status, so the router read it as non-retryable and "Unexpected token
       // <" reached the viewer with no failover attempted.
       if (error instanceof SyntaxError) {

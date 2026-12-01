@@ -325,6 +325,15 @@ describe('the metadata editor (server 0.67.0)', () => {
     expect(results).toEqual([result]);
   });
 
+  it('searches the books provider with the author in the server\'s one narrowing parameter', async () => {
+    const result = { ref: 'openlibrary:work:OL1W', provider: 'openlibrary', kind: 'book', title: 'Mort', year: 1987, author: 'Terry Pratchett' };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ status: 'ok', results: [result] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const results = await new MachaManageApi('http://n').providerSearch('mort', 'book', { author: 'Terry Pratchett' });
+    expect(paramsOf(new URL(calls(fetchMock)[0]![0]))).toEqual({ q: 'mort', kind: 'book', artist: 'Terry Pratchett' });
+    expect(results).toEqual([result]);
+  });
+
   it("lists a release's tracks from its reference, by the release's own path", async () => {
     const track = { disc_number: 1, track_number: 4, title: 'Kid A', length_ms: 284000, recording_id: 'rec' };
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ status: 'ok', tracks: [track, { ...track, track_number: null, length_ms: null, recording_id: null }] }));
@@ -440,6 +449,27 @@ describe('removing a file from a title (server 0.90.15)', () => {
   it('carries the server code on a refusal', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ error: 'catalogue_conflict', message: 'revision moved' }, { status: 409 })));
     await expect(new MachaManageApi('http://n').unmatchFile('movie:1', 'macha:a', 7)).rejects.toMatchObject({ status: 409, code: 'catalogue_conflict' });
+  });
+});
+
+describe('a provider rate-limiting the node (server 0.90.19)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('carries how long until asking again may succeed', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(
+      { status: 'provider_unavailable', error: { code: 'provider_unavailable', message: 'Provider unavailable', retry_after_ms: 4000 } },
+      { status: 503 },
+    )));
+    await expect(new MachaManageApi('http://n').providerSearch('kid a', 'album'))
+      .rejects.toMatchObject({ status: 503, code: 'provider_unavailable', retryAfterMs: 4000 });
+  });
+
+  it('falls back to the Retry-After header', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(
+      { error: 'provider_unavailable', message: 'Provider unavailable' },
+      { status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '3' } },
+    )));
+    await expect(new MachaManageApi('http://n').providerSearch('kid a', 'album')).rejects.toMatchObject({ retryAfterMs: 3000 });
   });
 });
 

@@ -3,7 +3,7 @@ import { bootstrapEndpoints, EndpointRegistry } from './EndpointRegistry.js';
 import { ClusterEndpointRouter, READ_YOUR_WRITES_MS } from './endpointRouting.js';
 import { configureMachaHost, resetMachaHost } from '../runtime/host.js';
 import { MachaRequestTimeoutError, reportClusterReachable } from '../api/serverConnection.js';
-import { MachaClusterRouteError, mutationOutcomeUnknown } from './endpointFailure.js';
+import { failureRetryAfterMs, MachaClusterRouteError, mutationOutcomeUnknown } from './endpointFailure.js';
 import { MachaApiError } from '../api/MachaCatalogueApi.js';
 import { clearClientDiagnostics, clientDiagnosticsSnapshot, configureClientDiagnostics } from '../diagnostics/ClientLog.js';
 
@@ -58,7 +58,7 @@ describe('ClusterEndpointRouter', () => {
 
   it('does not let a host listener that throws turn a successful route into a failure', async () => {
     // The registry notifies on every recorded outcome, and the recording is
-    // on the success path — so an unguarded listener turned a request that had
+    // on the success path, so an unguarded listener turned a request that had
     // *worked* into a rejection, and could take the health loop with it.
     // Presentation must not be able to break routing.
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a']));
@@ -140,7 +140,7 @@ describe('ClusterEndpointRouter', () => {
 
     it('runs on the given endpoint even when it is not the best candidate', async () => {
       // A playback session lives on the node that created it. A PATCH sent
-      // anywhere else addresses a session that does not exist there — not a
+      // anywhere else addresses a session that does not exist there: not a
       // fallback, a different and wrong request.
       const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
       registry.recordSuccess('http://a');
@@ -156,7 +156,7 @@ describe('ClusterEndpointRouter', () => {
     });
 
     it('feeds endpoint health from pinned work rather than losing it', async () => {
-      // The alternative — calling a node's API directly — silently costs the
+      // The alternative, calling a node's API directly, silently costs the
       // registry every success and failure on the node doing the most work.
       const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
       const router = new ClusterEndpointRouter(registry);
@@ -197,8 +197,8 @@ describe('ClusterEndpointRouter', () => {
 
   describe('cancelling a read', () => {
     it('stops the walk rather than only the attempt in flight', async () => {
-      // Without this a caller that has gone away — a screen unmounted
-      // mid-load — still pays for every remaining candidate before its result
+      // Without this a caller that has gone away (a screen unmounted
+      // mid-load) still pays for every remaining candidate before its result
       // is discarded.
       const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b', 'http://c']));
       const router = new ClusterEndpointRouter(registry);
@@ -408,5 +408,41 @@ describe('reading back what was just written (server 0.90.0)', () => {
     registry.prefer('http://b');
 
     await expect(router.request(async (endpoint) => endpoint.id)).resolves.toBe('http://a');
+  });
+});
+
+describe('a provider refusing the node (server 0.90.19)', () => {
+  it('is walked to the next node, which has its own gate, and charges nothing', async () => {
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    const router = new ClusterEndpointRouter(registry);
+    const refusal = Object.assign(new MachaApiError('provider', 503, 'provider_unavailable'), { retryAfterMs: 4000 });
+
+    const answered = await router.request(async (endpoint) => {
+      if (endpoint.id === 'http://a') throw refusal;
+      return endpoint.id;
+    });
+
+    expect(answered).toBe('http://b');
+    expect(registry.snapshot().map((candidate) => candidate.health.consecutiveFailures)).toEqual([0, 0]);
+  });
+
+  it('keeps the wait readable through the route error', async () => {
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a']));
+    const router = new ClusterEndpointRouter(registry);
+    const refusal = Object.assign(new MachaApiError('provider', 503, 'provider_unavailable'), { retryAfterMs: 4000 });
+
+    const outcome = await router.request(async () => { throw refusal; }).catch((error: unknown) => error);
+
+    expect(failureRetryAfterMs(outcome)).toBe(4000);
+  });
+});
+
+describe('a refusal relayed about another node', () => {
+  it("charges no node for a node_unreachable it relays about another (server 0.91.1)", async () => {
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    const router = new ClusterEndpointRouter(registry);
+    const relayed = new MachaApiError('node could not be asked', 503, 'node_unreachable');
+    await expect(router.mutation(async () => { throw relayed; })).rejects.toThrow();
+    expect(registry.snapshot().map(({ health }) => health.consecutiveFailures)).toEqual([0, 0]);
   });
 });

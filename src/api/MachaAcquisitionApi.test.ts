@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { IngestFileErrorCode } from './AcquisitionApi.js';
 import { acquisitionError, MachaAcquisitionApi, torrentHeldBy } from './MachaAcquisitionApi.js';
 import { endpointFailure, playbackFailureCode } from '../cluster/endpointFailure.js';
 import { fixedBearerToken } from './SessionManager.js';
@@ -67,16 +68,16 @@ describe('MachaAcquisitionApi', () => {
     expect((error as Error).message).toContain('jobs');
   });
 
-  it('submits filesystem paths without deleting the source', async () => {
+  it("submits a path and leaves clearing's source rule to the server", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: 'ingest-1' }, 202));
     vi.stubGlobal('fetch', fetchMock);
 
     const api = new MachaAcquisitionApi('');
-    await expect(api.submitPath('/media/usb/Movies')).resolves.toBe('ingest-1');
+    await expect(api.submitPath('/media/usb/Movies')).resolves.toEqual({ id: 'ingest-1', nodeId: null });
 
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/ingest/jobs', expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ path: '/media/usb/Movies', remove_source: false }),
+      body: JSON.stringify({ path: '/media/usb/Movies' }),
     }));
   });
 
@@ -253,3 +254,140 @@ describe('a paused add whose follow-up pause fails', () => {
     expect(result.pauseError).toBeDefined();
   });
 });
+
+describe('a torrent job\'s ingest node and swarm (server 0.90.20)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('carries both through the snapshot, and absent on an older node', async () => {
+    const swarm = { seeds: 12, peers: null, availability: 0.75 };
+    const jobs = [
+      { id: 't-1', node_id: 'fi-1', ingest_node_id: 'gbni-1', swarm },
+      { id: 't-2', node_id: 'fi-1' },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/status')) return jsonResponse({});
+      return jsonResponse({ jobs: url.includes('torrents') ? jobs : [] });
+    }));
+
+    const snapshot = await new MachaAcquisitionApi('').snapshot();
+
+    expect(snapshot.torrentJobs[0]).toMatchObject({ ingest_node_id: 'gbni-1', swarm });
+    expect(snapshot.torrentJobs[1]?.ingest_node_id).toBeUndefined();
+    expect(snapshot.torrentJobs[1]?.swarm).toBeUndefined();
+  });
+});
+
+describe('an ingest job on the node it names (server 0.91.1)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const fi1 = 'a3c95e0f7d2b41e8b6c4d0f19e7a2b58';
+
+  it('sends node_id and answers the running node', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ status: 'ok', id: 'ingest-2', node_id: fi1 }, 202));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(new MachaAcquisitionApi('').submitPath('/mnt/import/Film', { nodeId: fi1 })).resolves.toEqual({ id: 'ingest-2', nodeId: fi1 });
+    expect(JSON.parse((fetchMock.mock.calls[0]?.[1] as RequestInit).body as string)).toEqual({ path: '/mnt/import/Film', node_id: fi1 });
+  });
+
+  it('says when a receiving node before 0.91.1 ran the job itself instead', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ id: 'ingest-3' }, 202)));
+    await expect(new MachaAcquisitionApi('').submitPath('/mnt/import/Film', { nodeId: fi1 }))
+      .resolves.toEqual({ id: 'ingest-3', nodeId: null, placementIgnored: true });
+  });
+
+  it('carries each placement refusal as a code, through the cluster wrapping', async () => {
+    const refusals = [
+      [409, { status: 'placement_failed', error: { code: 'placement_failed', reason: 'node_not_ingest_capable', message: 'node runs a release before 0.91.1' } }],
+      [503, { status: 'node_unreachable', error: { code: 'node_unreachable', message: 'node could not be asked' } }],
+      [400, { status: 'bad_request', error: { code: 'bad_request', message: 'path is outside ingest.source_roots' } }],
+    ] as const;
+    const seen = [];
+    for (const [status, body] of refusals) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(body, status)));
+      const caught = await new MachaAcquisitionApi('http://node.test').submitPath('/x', { nodeId: fi1 }).catch((e: unknown) => e);
+      const error = acquisitionError(endpointFailure('fi-1', 'http://node.test', caught));
+      seen.push([error?.status, error?.code, error?.reason, error?.detail]);
+    }
+    expect(seen).toEqual([
+      [409, 'placement_failed', 'node_not_ingest_capable', 'node runs a release before 0.91.1'],
+      [503, 'node_unreachable', undefined, 'node could not be asked'],
+      [400, 'bad_request', undefined, 'path is outside ingest.source_roots'],
+    ]);
+  });
+
+  it('reads one job, with its files and catalogue items, as its owner answers it', async () => {
+    const job = {
+      status: 'ok', id: 'ingest-2', node_id: fi1, state: 'cataloguing',
+      files: [{ source_path: '/mnt/import/Film/f.mkv', destination_path: '/Movies/Film/f.mkv', size: 10, copied: 10, completed: true, skipped: false, catalogue_candidate: true }],
+      catalogue: { total: 1, pending: 1, catalogued: 0, no_match: 0, failed: 0, state: 'processing', items: [] },
+    };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(job));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const detail = await new MachaAcquisitionApi('').ingestJob('ingest-2');
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/ingest/jobs/ingest-2');
+    expect(detail).toMatchObject({ node_id: fi1, files: [{ destination_path: '/Movies/Film/f.mkv' }], catalogue: { state: 'processing', items: [] } });
+  });
+
+  it('reads a job that completed with a failed file (server 0.93.4)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      status: 'ok', id: 'ingest-3', state: 'completed', error_code: null, error: null, files_total: 1, files_completed: 1, files_failed: 1,
+      files: [
+        { index: 0, state: 'completed', source_path: '/mnt/import/a.mkv', destination_path: '/Movies/a.mkv', size: 10, copied: 10, completed: true, skipped: false, catalogue_candidate: true, error_code: null, error: null },
+        { index: 1, state: 'failed', source_path: '/mnt/import/b.mkv', destination_path: '/Movies/b.mkv', size: 10, copied: 0, completed: false, skipped: false, catalogue_candidate: true, error_code: 'destination_conflict', error: 'the destination appeared' },
+      ],
+    })));
+
+    const detail = await new MachaAcquisitionApi('').ingestJob('ingest-3');
+    const failed: IngestFileErrorCode | (string & {}) | null | undefined = detail.files[1]?.error_code;
+    const count: number | undefined = detail.files_failed;
+
+    expect(detail.state).toBe('completed');
+    expect(detail.error_code).toBeNull();
+    expect(count).toBe(1);
+    expect(detail.files[0]?.error_code).toBeNull();
+    expect(detail.files[1]?.state).toBe('failed');
+    expect(failed).toBe('destination_conflict');
+  });
+
+  it('reads a job from a node before 0.93.4, with no failed-file fields', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      status: 'ok', id: 'ingest-4', state: 'failed', error_code: 'destination_conflict', error: 'conflict', files: [],
+    })));
+
+    const detail = await new MachaAcquisitionApi('').ingestJob('ingest-4');
+
+    expect(detail.files_failed).toBeUndefined();
+    expect(detail.error_code).toBe('destination_conflict');
+  });
+});
+
+describe('one file of an ingest job (server 0.91.2)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('posts each action to the file by its index and answers the job', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ status: 'ok', id: 'job:1', state: 'importing' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new MachaAcquisitionApi('');
+
+    await expect(api.pauseIngestFile('job:1', 2)).resolves.toMatchObject({ id: 'job:1' });
+    await api.resumeIngestFile('job:1', 2);
+    await api.cancelIngestFile('job:1', 0);
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, (init as RequestInit).method])).toEqual([
+      ['/api/v1/ingest/jobs/job%3A1/files/2/pause', 'POST'],
+      ['/api/v1/ingest/jobs/job%3A1/files/2/resume', 'POST'],
+      ['/api/v1/ingest/jobs/job%3A1/files/0/cancel', 'POST'],
+    ]);
+  });
+
+  it('carries a refusal as a code, through the cluster wrapping', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({
+      status: 'invalid_state', error: { code: 'invalid_state', message: 'file is completed' },
+    }, 409)));
+    const caught = await new MachaAcquisitionApi('http://node.test').cancelIngestFile('j', 1).catch((e: unknown) => e);
+    expect(acquisitionError(endpointFailure('macnessa', 'http://node.test', caught))).toMatchObject({ status: 409, code: 'invalid_state', detail: 'file is completed' });
+  });
+});
+
