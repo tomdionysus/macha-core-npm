@@ -527,7 +527,7 @@ describe('renewSessionAnyNode (server 0.98.0)', () => {
   const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
   it('renews with the bearer, keeping the token, and reads the new expiry', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(json({ status: 'ok', expires_at: 5_000, renewable_until: 9_000 }, 200));
+    const fetchMock = vi.fn().mockResolvedValue(json({ status: 'ok', expires_unix_ms: 5_000, renewable_until_unix_ms: 9_000 }, 200));
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(renewSessionAnyNode(new EndpointRegistry(bootstrapEndpoints(['http://a'])), 'token-a'))
@@ -541,7 +541,7 @@ describe('renewSessionAnyNode (server 0.98.0)', () => {
   it('walks past a node without the route to one that renews, and answers none when no node has it', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.startsWith('http://old')
       ? json({ error: { code: 'not_found', message: 'no route' } }, 404)
-      : json({ status: 'ok', expires_at: 5_000 }, 200))));
+      : json({ status: 'ok', expires_unix_ms: 5_000 }, 200))));
     await expect(renewSessionAnyNode(new EndpointRegistry(bootstrapEndpoints(['http://old', 'http://new'])), 't'))
       .resolves.toEqual({ expiresAtMs: 5_000 });
 
@@ -557,19 +557,12 @@ describe('renewSessionAnyNode (server 0.98.0)', () => {
   });
 });
 
-describe('session instants under either name', () => {
+describe('the renewable limit on a mint (server 0.98.0)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('reads a renewal and a mint in the server _unix_ms names, and the mint keeps its renewable limit', async () => {
+  it('keeps renewable_until_unix_ms from the mint', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ status: 'ok', expires_unix_ms: 7_000, renewable_until_unix_ms: 9_000 }),
-      { status: 200, headers: { 'Content-Type': 'application/json' } },
-    )));
-    await expect(renewSessionAnyNode(new EndpointRegistry(bootstrapEndpoints(['http://a'])), 't'))
-      .resolves.toEqual({ expiresAtMs: 7_000, renewableUntilMs: 9_000 });
-
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ token: 'tok', expires_unix_ms: 7_000, renewable_until: 9_000 }),
+      JSON.stringify({ token: 'tok', expires_unix_ms: 7_000, renewable_until_unix_ms: 9_000 }),
       { status: 201, headers: { 'Content-Type': 'application/json' } },
     )));
     await expect(mintSession('http://a')).resolves.toMatchObject({ token: 'tok', expiresAtMs: 7_000, renewableUntilMs: 9_000 });
