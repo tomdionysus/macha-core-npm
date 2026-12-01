@@ -4,6 +4,7 @@ import { ContinueWatchingStore } from '../state/continueWatching.js';
 import { MusicPlaylistStore } from '../state/musicPlaylist.js';
 import { PlaybackQueueStore } from '../state/playbackQueue.js';
 import { PlaylistStore } from '../state/playlist.js';
+import { ReadingPositionStore } from '../state/readingPosition.js';
 import type { StorageLike } from '../state/storage.js';
 import { MachaClientConfiguration } from './configuration.js';
 import {
@@ -56,21 +57,28 @@ function recordingStorage(): { storage: StorageLike; touched: Set<string> } {
  * construction and prove nothing.
  */
 function driveEveryPersistingComponent(storage: StorageLike, clientId: string): void {
-  const continueWatching = new ContinueWatchingStore(clientId, storage);
+  const continueWatching = new ContinueWatchingStore(clientId, 'viewer', storage);
   continueWatching.list();
   continueWatching.clear('media-1');
 
-  const queue = new PlaybackQueueStore(clientId, storage);
+  const queue = new PlaybackQueueStore(clientId, 'viewer', storage);
   queue.load();
   queue.clear();
 
-  const playlists = new PlaylistStore(clientId, storage);
+  const playlists = new PlaylistStore(clientId, 'viewer', storage);
   playlists.list();
   playlists.create('A playlist');
 
-  const musicPlaylist = new MusicPlaylistStore(clientId, storage);
+  const musicPlaylist = new MusicPlaylistStore(clientId, 'viewer', storage);
   musicPlaylist.load();
   musicPlaylist.clear();
+
+  const reading = new ReadingPositionStore(clientId, 'viewer', storage);
+  reading.list();
+  reading.set({ mediaId: 'macha:book', position: '1', progressPermille: 1, finished: false });
+
+  // And a store with no account, whose keys live under `anonymous.`.
+  new ContinueWatchingStore(clientId, undefined, storage).update({ itemId: 'media-2', positionMs: 60_000, durationMs: 3_600_000, updatedAt: 1 });
 
   const bandwidth = new EndpointBandwidth(clientId, storage, () => 1_000);
   bandwidth.bytesPerSecond('endpoint-1');
@@ -218,7 +226,7 @@ describe('the registry as a load-list, not only a clear-list', () => {
       removeItem(): void {},
     };
 
-    new ContinueWatchingStore('client-42', storage).list();
+    new ContinueWatchingStore('client-42', 'viewer', storage).list();
 
     expect(reads).toContain('macha-client-progress:client-42');
     for (const key of reads) expect(isMachaStorageKey(key)).toBe(true);

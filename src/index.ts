@@ -42,6 +42,7 @@ export {
   MACHA_STORAGE_KEY_PREFIXES,
   MACHA_STORAGE_PROBE_KEY,
   isMachaStorageKey,
+  machaAccountKey,
   machaClientKey,
   machaCoreKey,
   machaStorageKeyClientId,

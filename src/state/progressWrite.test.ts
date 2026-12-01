@@ -177,7 +177,7 @@ describe('against the store', () => {
   }
 
   it('retries a write declined below the floor on the next tick, and lands it', () => {
-    const store = new ContinueWatchingStore('client', storage());
+    const store = new ContinueWatchingStore('client', 'viewer', storage());
     let watermark: ProgressWatermark = { paused: true, wroteAtMs: 0, attemptedAtMs: 0 };
 
     // Starts playing at 2 s of position: due at once, and declined by the store.

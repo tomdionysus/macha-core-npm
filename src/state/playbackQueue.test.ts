@@ -19,10 +19,10 @@ const track = (id: string): MediaSummary => ({
 describe('PlaybackQueueStore', () => {
   it('persists queue contents and the selected item', () => {
     const storage = new MemoryStorage();
-    const store = new PlaybackQueueStore('client', storage);
+    const store = new PlaybackQueueStore('client', 'viewer',storage);
     store.replace([track('one'), track('two'), track('three')], 1);
 
-    expect(new PlaybackQueueStore('client', storage).load()).toMatchObject({
+    expect(new PlaybackQueueStore('client', 'viewer',storage).load()).toMatchObject({
       currentIndex: 1,
       positionMs: 0,
       items: [{ id: 'one' }, { id: 'two' }, { id: 'three' }],
@@ -31,7 +31,7 @@ describe('PlaybackQueueStore', () => {
 
   it('updates only the current queue index when advancing', () => {
     const storage = new MemoryStorage();
-    const store = new PlaybackQueueStore('client', storage);
+    const store = new PlaybackQueueStore('client', 'viewer',storage);
     store.replace([track('one'), track('two')], 0);
     const next = store.select(1);
 
@@ -41,7 +41,7 @@ describe('PlaybackQueueStore', () => {
 
   it('persists the current item position without changing the queue', () => {
     const storage = new MemoryStorage();
-    const store = new PlaybackQueueStore('client', storage);
+    const store = new PlaybackQueueStore('client', 'viewer',storage);
     store.replace([track('one'), track('two')], 1);
     const next = store.updatePosition(42_500);
 
@@ -52,7 +52,7 @@ describe('PlaybackQueueStore', () => {
 
   it('inserts items after the current item without disturbing playback position', () => {
     const storage = new MemoryStorage();
-    const store = new PlaybackQueueStore('client', storage);
+    const store = new PlaybackQueueStore('client', 'viewer',storage);
     store.replace([track('one'), track('two')], 0);
     store.updatePosition(12_000);
     const next = store.insertNext([track('next-a'), track('next-b')]);
@@ -64,7 +64,7 @@ describe('PlaybackQueueStore', () => {
 
   it('appends items to the active queue without changing the current item', () => {
     const storage = new MemoryStorage();
-    const store = new PlaybackQueueStore('client', storage);
+    const store = new PlaybackQueueStore('client', 'viewer',storage);
     store.replace([track('one'), track('two')], 1);
     const next = store.append([track('later')]);
 
@@ -74,13 +74,13 @@ describe('PlaybackQueueStore', () => {
 
   it('discards malformed persisted state', () => {
     const storage = new MemoryStorage();
-    storage.setItem('macha.core.client.client.playbackQueue', '{"items":[],"currentIndex":99}');
-    expect(new PlaybackQueueStore('client', storage).load()).toBeUndefined();
+    storage.setItem('macha.core.client.client.account.viewer.playbackQueue', '{"items":[],"currentIndex":99}');
+    expect(new PlaybackQueueStore('client', 'viewer',storage).load()).toBeUndefined();
   });
 
   describe('editing a queue that is already playing', () => {
     const seeded = (storage: MemoryStorage) => {
-      const store = new PlaybackQueueStore('client', storage);
+      const store = new PlaybackQueueStore('client', 'viewer',storage);
       store.replace([track('one'), track('two'), track('three')], 1);
       store.updatePosition(42_000);
       return store;
@@ -140,7 +140,7 @@ describe('PlaybackQueueStore', () => {
 
     it('starts a queue when there is nothing to edit', () => {
       const storage = new MemoryStorage();
-      const store = new PlaybackQueueStore('client', storage);
+      const store = new PlaybackQueueStore('client', 'viewer',storage);
 
       expect(store.setItems([track('one')], 0)).toMatchObject({ positionMs: 0, currentIndex: 0 });
     });
@@ -153,7 +153,7 @@ describe('safety for a reactive caller', () => {
   // queue freezes at whatever it first computed while the store goes on
   // changing underneath. Code that looks correct, producing a list that
   // silently stops updating.
-  const storeWith = () => new PlaybackQueueStore('reactive', new MemoryStorage());
+  const storeWith = () => new PlaybackQueueStore('reactive', 'viewer',new MemoryStorage());
 
   it('hands back the same reference until something changes', () => {
     const store = storeWith();
@@ -210,16 +210,16 @@ describe('a queue of a whole library', () => {
 
   it('plays whole, and saves only a window around the current item', () => {
     const storage = new MemoryStorage();
-    const store = new PlaybackQueueStore('client', storage);
+    const store = new PlaybackQueueStore('client', 'viewer',storage);
     store.replace(library, 2_500);
     expect(store.getSnapshot()?.items).toHaveLength(5_000);
-    const saved = JSON.parse(storage.getItem('macha.core.client.client.playbackQueue')!) as { items: MediaSummary[]; currentIndex: number };
+    const saved = JSON.parse(storage.getItem('macha.core.client.client.account.viewer.playbackQueue')!) as { items: MediaSummary[]; currentIndex: number };
     expect(saved.items).toHaveLength(PERSISTED_QUEUE_LIMIT);
     expect(saved.items[saved.currentIndex]?.id).toBe('track:2500');
     // What was playing and what comes next.
     expect(saved.items[0]?.id).toBe('track:2450');
     // A restart resumes the window, on the same item.
-    expect(new PlaybackQueueStore('client', storage).getSnapshot()?.items[saved.currentIndex]?.id).toBe('track:2500');
+    expect(new PlaybackQueueStore('client', 'viewer',storage).getSnapshot()?.items[saved.currentIndex]?.id).toBe('track:2500');
   });
 
   it('keeps the window within the queue at either end', () => {
@@ -232,13 +232,13 @@ describe('a queue of a whole library', () => {
   it('goes on playing when the storage refuses the save', () => {
     const refusing = new MemoryStorage();
     refusing.setItem = () => { throw new Error('QuotaExceededError'); };
-    const store = new PlaybackQueueStore('client', refusing);
+    const store = new PlaybackQueueStore('client', 'viewer',refusing);
     expect(store.replace(library.slice(0, 10), 3).currentIndex).toBe(3);
     expect(store.getSnapshot()?.items[3]?.id).toBe('track:3');
   });
 
   it('adds to the live queue, not to the saved window', () => {
-    const store = new PlaybackQueueStore('client', new MemoryStorage());
+    const store = new PlaybackQueueStore('client', 'viewer',new MemoryStorage());
     store.replace(library, 0);
     store.append([track(9_999)]);
     expect(store.getSnapshot()?.items).toHaveLength(5_001);

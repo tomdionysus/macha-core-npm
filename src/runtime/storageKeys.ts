@@ -16,6 +16,9 @@
  * - A key that belongs to one client id is `macha.core.client.<clientId>.<store>`,
  *   with any row of the store after a further dot. The id sits at a fixed
  *   place, and `machaStorageKeyClientId` reads it, so no host parses keys.
+ * - From 2026-12-01 the viewer's own stores are also per account, under
+ *   `macha.core.client.<clientId>.account.<account>.<store>`; see
+ *   `machaAccountKey`.
  * - **A key never carries a version.** A store's schema version is in its
  *   value (`version`, absent meaning 1), and a store migrates on read. A
  *   schema change renames nothing, and no host filter has to learn it.
@@ -39,6 +42,40 @@ export function machaCoreKey(name: string): string {
 /** A key core owns for one client id: `macha.core.client.<clientId>.<store>`. */
 export function machaClientKey(clientId: string, store: string): string {
   return `${MACHA_CORE_CLIENT_PREFIX}${clientId}.${store}`;
+}
+
+/**
+ * A key core owns for one account on one client id (Tom, 2026-12-01):
+ * `macha.core.client.<clientId>.account.<account>.<store>`, or
+ * `macha.core.client.<clientId>.anonymous.<store>` for a session with no
+ * account named. The viewer's own stores (Continue Watching, reading
+ * positions, the play queue and both playlist stores) live here, so the next
+ * account to sign in on a device does not see the last one's history.
+ *
+ * The account is percent-encoded with its dots too, so no username can reach
+ * into another's keys or be read as a row. The client id stays at the place
+ * `machaStorageKeyClientId` reads it.
+ */
+export function machaAccountKey(clientId: string, account: string | undefined, store: string): string {
+  if (account === undefined) return machaClientKey(clientId, `anonymous.${store}`);
+  const encoded = encodeURIComponent(account).replace(/\./g, '%2E');
+  return machaClientKey(clientId, `account.${encoded}.${store}`);
+}
+
+/**
+ * What an account's store adopts on its first read: the device-wide key it
+ * was stored under before 2026-12-01, then any older names. **A named account
+ * only**, and only once, because adoption moves the value: the first account
+ * to sign in after the upgrade takes the device's history, as it was that
+ * viewer's, and a store built before sign-in (no account yet) cannot claim it.
+ */
+export function machaAccountAdoptedKeys(
+  clientId: string,
+  account: string | undefined,
+  store: string,
+  older: readonly string[] = [],
+): readonly string[] {
+  return account === undefined ? [] : [machaClientKey(clientId, store), ...older];
 }
 
 /**

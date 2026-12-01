@@ -1,6 +1,6 @@
 import { machaHost } from '../runtime/host.js';
-import { machaClientKey } from '../runtime/storageKeys.js';
-import { readValidatedJson, writeJson, type StorageLike } from './storage.js';
+import { machaAccountAdoptedKeys, machaAccountKey } from '../runtime/storageKeys.js';
+import { readAdoptedJson, writeJson, type StorageLike } from './storage.js';
 
 /**
  * Where a reader is in one book file, kept on this device until the server
@@ -62,9 +62,9 @@ function permille(value: number): number {
   return Math.min(1000, Math.max(0, Math.round(value)));
 }
 
-/** The storage key for one client id's reading positions. */
-export function readingPositionKey(clientId: string): string {
-  return machaClientKey(clientId, 'readingPositions');
+/** The storage key for one account's reading positions on a client. */
+export function readingPositionKey(clientId: string, account: string | undefined): string {
+  return machaAccountKey(clientId, account, 'readingPositions');
 }
 
 /**
@@ -75,9 +75,12 @@ export class ReadingPositionStore {
   private readonly listeners = new Set<() => void>();
   private cached?: ReadingPosition[];
   private readonly key: string;
+  private readonly adoptedKeys: readonly string[];
 
-  constructor(clientId: string, private readonly storage: StorageLike = machaHost().storage) {
-    this.key = readingPositionKey(clientId);
+  /** `account` is the session's `username`, undefined for none; see `machaAccountKey`. */
+  constructor(clientId: string, account: string | undefined, private readonly storage: StorageLike = machaHost().storage) {
+    this.key = readingPositionKey(clientId, account);
+    this.adoptedKeys = machaAccountAdoptedKeys(clientId, account, 'readingPositions');
   }
 
   /** Stable between changes, as `useSyncExternalStore` requires. */
@@ -131,7 +134,7 @@ export class ReadingPositionStore {
   }
 
   private read(): ReadingPosition[] {
-    const stored = readValidatedJson(this.storage, this.key, isStoredPositions);
+    const stored = readAdoptedJson(this.storage, this.key, this.adoptedKeys, isStoredPositions);
     return stored ? stored.positions.filter(isReadingPosition) : [];
   }
 

@@ -3,7 +3,7 @@ import type { MediaSummary, PlaybackProgress, PlaybackResumeState } from '../typ
 import type { PlaybackCoordinatorSnapshot } from '../playback/PlaybackCoordinator.js';
 import type { PlaybackPreferencesUpdate } from '../playback/PlaybackResolver.js';
 import { readAdopted, removeAdopted, type StorageLike } from './storage.js';
-import { machaClientKey } from '../runtime/storageKeys.js';
+import { machaAccountAdoptedKeys, machaAccountKey } from '../runtime/storageKeys.js';
 import { machaHost } from '../runtime/host.js';
 
 /**
@@ -123,8 +123,14 @@ export class ContinueWatchingStore {
    */
   private cached?: PlaybackProgress[];
 
+  /**
+   * `account` is the signed-in session's `username`, undefined for none. Each
+   * account on a device has its own history; build a new store when the
+   * account changes. See `machaAccountKey`.
+   */
   constructor(
     private readonly clientId: string,
+    private readonly account: string | undefined,
     private readonly storage: StorageLike = machaHost().storage,
   ) {}
 
@@ -208,17 +214,25 @@ export class ContinueWatchingStore {
   }
 
   private key(): string {
-    return machaClientKey(this.clientId, 'continueWatching');
+    return machaAccountKey(this.clientId, this.account, 'continueWatching');
   }
 
-  /** Older names, newest first. The pre-0.10.0 one has its own adoption below. */
+  /**
+   * Older names, newest first, for a named account only: the device-wide
+   * key, then 0.10.0's. The pre-0.10.0 one has its own adoption below.
+   */
+  private adoptedKeys(): readonly string[] {
+    return machaAccountAdoptedKeys(this.clientId, this.account, 'continueWatching', [`${V1_PREFIX}${this.clientId}`]);
+  }
+
   private legacyKeys(): readonly string[] {
-    return [`${V1_PREFIX}${this.clientId}`, `${LEGACY_PREFIX}${this.clientId}`];
+    return [...this.adoptedKeys(), ...(this.account === undefined ? [] : [`${LEGACY_PREFIX}${this.clientId}`])];
   }
 
   private read(): PlaybackProgress[] {
-    const current = this.parse(readAdopted(this.storage, this.key(), [`${V1_PREFIX}${this.clientId}`]));
+    const current = this.parse(readAdopted(this.storage, this.key(), this.adoptedKeys()));
     if (current !== undefined) return current;
+    if (this.account === undefined) return [];
     // Adopt on first read rather than in a migration the caller has to
     // remember to run: nothing may read this store before it is migrated, and
     // the only place that can be guaranteed is inside the read itself.

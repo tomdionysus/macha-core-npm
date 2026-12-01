@@ -8,7 +8,7 @@ import { PlaylistStore } from '../state/playlist.js';
 import { QualityPreferenceStore } from '../state/qualityPreference.js';
 import { memoryStorage } from './host.js';
 import { MachaClientConfiguration } from './configuration.js';
-import { isMachaStorageKey, machaClientKey, machaCoreKey, machaStorageKeyClientId } from './storageKeys.js';
+import { isMachaStorageKey, machaAccountKey, machaCoreKey, machaStorageKeyClientId } from './storageKeys.js';
 
 /**
  * Tom, 2026-10-05: one storage convention that version churn cannot break.
@@ -48,13 +48,13 @@ describe('adopting the keys from before 2026-10-05', () => {
       'macha.playbackQueue.v1.c': JSON.stringify(queue),
       'macha.musicPlaylist.v1.c': JSON.stringify([{ entryId: 'e', track: track('one') }]),
     });
-    expect(new ContinueWatchingStore('c', storage).list().map((entry) => entry.itemId)).toEqual(['m']);
-    expect(new PlaybackQueueStore('c', storage).load()?.items.map((item) => item.id)).toEqual(['one']);
-    expect(new MusicPlaylistStore('c', storage).load().map((entry) => entry.track.id)).toEqual(['one']);
+    expect(new ContinueWatchingStore('c', 'viewer', storage).list().map((entry) => entry.itemId)).toEqual(['m']);
+    expect(new PlaybackQueueStore('c', 'viewer', storage).load()?.items.map((item) => item.id)).toEqual(['one']);
+    expect(new MusicPlaylistStore('c', 'viewer', storage).load().map((entry) => entry.track.id)).toEqual(['one']);
     for (const old of ['macha.continueWatching.v1.c', 'macha.playbackQueue.v1.c', 'macha.musicPlaylist.v1.c']) {
       expect(storage.getItem(old)).toBeNull();
     }
-    expect(storage.getItem(machaClientKey('c', 'continueWatching'))).not.toBeNull();
+    expect(storage.getItem(machaAccountKey('c', 'viewer', 'continueWatching'))).not.toBeNull();
   });
 
   it('moves every playlist with its own row', () => {
@@ -62,9 +62,9 @@ describe('adopting the keys from before 2026-10-05', () => {
       'macha.playlists.v1.c': JSON.stringify({ version: 2, playlists: [{ id: 'p', name: 'Road trip', createdAt: 1, updatedAt: 1 }] }),
       'macha.playlists.v1.c.p': JSON.stringify({ version: 2, items: [track('one')] }),
     });
-    const playlists = new PlaylistStore('c', storage).list();
+    const playlists = new PlaylistStore('c', 'viewer', storage).list();
     expect(playlists.map((playlist) => [playlist.name, playlist.items.map((item) => item.id)])).toEqual([['Road trip', ['one']]]);
-    expect(storage.getItem(machaClientKey('c', 'playlists.p'))).not.toBeNull();
+    expect(storage.getItem(machaAccountKey('c', 'viewer', 'playlists.p'))).not.toBeNull();
     expect(storage.getItem('macha.playlists.v1.c')).toBeNull();
     expect(storage.getItem('macha.playlists.v1.c.p')).toBeNull();
   });
@@ -90,9 +90,9 @@ describe('adopting the keys from before 2026-10-05', () => {
 
   it('does not bring a cleared list back from its old key', () => {
     const storage = memoryStorage({ 'macha.musicPlaylist.v1.c': JSON.stringify([{ entryId: 'e', track: track('one') }]) });
-    const store = new MusicPlaylistStore('c', storage);
+    const store = new MusicPlaylistStore('c', 'viewer', storage);
     store.replace([]);
-    expect(new MusicPlaylistStore('c', storage).load()).toEqual([]);
+    expect(new MusicPlaylistStore('c', 'viewer', storage).load()).toEqual([]);
   });
 });
 
