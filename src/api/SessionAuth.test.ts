@@ -178,6 +178,28 @@ describe('a node refusing to mint', () => {
     });
     expect(requestsBeyondProbes(fetchMock)).toHaveLength(2);
   });
+
+  it('keeps a refusal when an address tried after it does not answer', async () => {
+    // Reported by the Android TV client: three public nodes answering 403
+    // anonymous_disabled and a LAN address out of reach. With the LAN address
+    // tried last, its connection error replaced the refusal and the client
+    // showed "no server answered" where it should have shown sign-in.
+    const fetchMock = withLiveness(['http://a.test'], async (url) => {
+      if (url.startsWith('http://lan.test')) throw new TypeError('unreachable');
+      return new Response(
+        JSON.stringify({ error: { code: 'anonymous_disabled', message: 'anonymous access is disabled' } }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a.test', 'http://lan.test']));
+
+    await expect(mintSessionAnyNode(registry)).rejects.toMatchObject({
+      status: 403,
+      code: 'anonymous_disabled',
+    });
+    expect(requestsBeyondProbes(fetchMock)).toEqual(['http://a.test/api/v1/session', 'http://lan.test/api/v1/session']);
+  });
 });
 
 describe('a node that accepts the connection and never answers', () => {

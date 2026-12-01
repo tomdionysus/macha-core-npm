@@ -202,6 +202,7 @@ async function mintOrder(registry: EndpointRegistry): Promise<EndpointCandidate[
 }
 
 export async function mintSessionAnyNode(registry: EndpointRegistry, credentials?: SessionCredentials): Promise<Session> {
+  let refusal: unknown;
   let lastError: unknown;
   for (const endpoint of await mintOrder(registry)) {
     try {
@@ -229,14 +230,20 @@ export async function mintSessionAnyNode(registry: EndpointRegistry, credentials
         // one node's word for the cluster is the thing this package exists
         // not to do.
         if (credentials) throw error;
-        lastError = error;
+        refusal = error;
         continue;
       }
       registry.recordFailure(endpoint.id);
       lastError = error;
     }
   }
-  throw lastError ?? new SessionAuthError('No Macha endpoint is configured.');
+  // A node that answered and said no outranks any number that did not answer.
+  // Throwing the last transport failure instead would report a cluster that
+  // refused anonymous sessions as unreachable whenever an unreachable address
+  // happened to be tried last, and the host would show "offline" where it
+  // should show sign-in. Observed by the Android TV client: three public nodes
+  // answering 403 anonymous_disabled and one LAN address out of reach.
+  throw refusal ?? lastError ?? new SessionAuthError('No Macha endpoint is configured.');
 }
 
 /**
