@@ -85,6 +85,8 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 
 ## Core to build or settle
 
+- **Renew a session rather than re-mint it, once the server has a route.** Tom, as relayed by Tizen 2026-12-01 (not yet confirmed here): "The session should refresh on one device, until logged out, or the max session trip happens (min monthly, think its configurable)." Today `scheduleRefresh` re-mints with no credentials before expiry, which a cluster refusing anonymous answers 403, so a signed-in viewer meets sign-in 30 days after signing in however often they use it. Waiting on the server (macha-19, asked by Tizen) for a renewal route and a configurable maximum lifetime. Then core renews before expiry, and ends a session only at the maximum, a sign-out or a revoke.
+
 - **Reading positions are local only**, until the server's per-user media state (`/api/v1/users/me/media/{id}`) lands. A stored `itemId` may name a book whose id changed on a rescan; `mediaId` stays good.
 - **A representation change lands the viewer where they clicked**, not where they are when the new generation arrives (11.5 s of negotiation meant an 11.4 s jump back). Arrival-point placement is the general fix. *(archive)*
 - **The replacement is built at the viewer's position, not the arrival point**, and `REPLACEMENT_LEAD_TIME_MS`'s docblock says the opposite. *(archive)*
