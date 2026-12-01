@@ -9,9 +9,8 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 ## Where things stand
 
 - **Branch: `develop`.** `main` moves only by the release procedure, on Tom's word.
-- **Published: `0.22.0`** (2026-10-06): npm `latest`, `gitHead` `6e78168`, tag `0.22.0`. Checked with `npm view` on 2026-11-29.
-- **On `develop` since, unreleased:** 25 commits to `13117a2` (pushed), listed in [COMPLETED.md](COMPLETED.md) under *Unreleased on develop*. In short: node-targeted ingest and per-file ingest actions (server 0.91.1, 0.91.2); books, content, reading positions and conversion (server 0.92.0 to 0.92.2); availability both ways (0.90.94); repair work classes; a named file giving way when no node holds it; `staging_unavailable`; `try_later` on password writes; provider waits uncharged; the em dash pass.
-- **Committed 2026-11-29 on Tom's word, past `13117a2`:** server 0.93.4 (ingest file failures, `startup.data_storage_degraded`, `storage_unavailable`, the warning on `clearIngest`); server 0.95.3 and 0.95.4 (Status node library versions and `control_storage`); a test that core reads catalogue errors in either envelope; and `ByteUsage` made truthful (below).
+- **Published: `0.23.0`** (2026-12-01): npm `latest`, `gitHead` `49d04b4` (`main`'s merge), tag `0.23.0` on `ad50161`. Checked with `npm view --prefer-online` on 2026-12-01. `develop` is fast-forwarded to `main`. The tag was moved twice before publication, on Tom's word, to take in server 0.97.0's clear and segments (`4ad756a`, `bd2b04e`) and `account_transcode_limit` (`7fc2d45`); main carries three `0.23.0` merges for that reason. Its contents are in [COMPLETED.md](COMPLETED.md) under *0.23.0*.
+- **Clients move to `^0.23.0`** from the registry, each on Tom's word in its own session. The Android TV client already uses `isAccountTranscodeLimit` (its `2061e41`, unpushed) against the link.
 - **`ByteUsage` is a hard cut** (Tom, 2026-11-29: make it nullable). It gains `available`, and its figures are `number | null`: the server has sent `available: false` with null figures since 2026-09-27 (`unavailable_bytes` in its `status_api.cpp`), for node `storage`, `cache` and `control_storage` and the cluster's `storage_known`, `storage_online`, `cache_known` and `cache_online`. The health monitor had recorded such a null as a node's available storage; it now records none.
 - **Clients**, each on `develop` and linked to core (`file:../macha-ts`), except Tizen:
   - web (`../macha-client`) `main` 0.21.0; `develop` has dropped its Android WebView target, as the RN client is the Android TV client;
@@ -64,8 +63,7 @@ Gated checks, each status checked before committing: `npm run typecheck`, `npm r
 
 ## Waiting on Tom
 
-- **A release.** Tom, 2026-11-29: not now. `develop` is 25 commits past 0.22.0, with books, conversion and per-file ingest; Tizen is the only client on npm.
-- **Owned source on clear (the server's to raise).** Clearing a job with `delete_source_on_clear` and an owned source (a torrent payload) deletes a failed file's bytes too, so it cannot be retried. No ruling yet; the server holds it in its `TODO/BACKLOG.md`, "Import". Core's `clearIngest` tells hosts to warn when `files_failed > 0`. `remove_after_ms` is torrent jobs only and acts after completion; whether a completed job with failed files is swept unattended is not traced.
+- **Owned source on clear: settled by server 0.97.0.** Such a clear is refused `409 failed_files_present` with the failed files, and the client clears again with `source: keep` or `delete`. Core 0.23.0 carries it (`ClearOptions`, `clearFailedFiles`); each client builds the question. Whether a completed torrent job with failed files is swept unattended by `remove_after_ms` is still not traced.
 
 ## Server changes not yet built or passed on
 
