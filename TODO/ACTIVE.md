@@ -90,7 +90,7 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **The replacement is built at the viewer's position, not the arrival point**, and `REPLACEMENT_LEAD_TIME_MS`'s docblock says the opposite. *(archive)*
 - **The 5.2 s stall at `source-activate`**: activation hands the player a new source and empties a buffer that still held about a minute. *(archive)*
 - **A node substitutes a remux for a transcode and says so in the payload**, and core never reads it. *(archive)*
-- **`fetch` returns a bare 401 when the mint failed.** Core refuses only when there is no registry. *(archive)*
+- **A remux the server cannot plan, from server 0.98.0.** Tom, 2026-12-01: the server does not change what a client asked for. 0.98.0 removes the silent fallback to H.264 (`media_engine.cpp:2319-2329`, `allow_video_transcode_fallback`) and refuses create, PATCH and the cached-plan path alike with `422 remux_unavailable`, reason `unusable_keyframe_index`, scope `request`, `alternative_may_succeed: true`. Core is to choose a transcode on that refusal, uncharged. Until 0.98.0 deploys, `performedMode` / `modeHonoured` stay the guard. Not built.
 - **A 5 s preflight budget discards healthy standbys**: the web owns the budget, core the window. *(archive)*
 - **The encoder speed on the wire since server 0.47.0 is unread.** Check whether `transcode_rates` (0.70.0) has overtaken it. *(archive)*
 - **`look_ahead_ms` can describe a gate the running generation will not honour.** One narrow fix is core's; the rest is the server's. *(archive)*
@@ -105,6 +105,8 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **The low-priority register** and the coverage gaps, grouped by area. *(archive: "Low: the register", "Coverage")*
 
 ## With the clients
+
+- **No request goes out without a token** (`58b769f`, on `develop`, unreleased; Tom, 2026-12-01). After the cluster refused a session, `SessionManager.fetch` throws `SessionRefusedError` (status, code, `failure`), not a connection error, and the mint is not retried until `signIn` or a fresh `start()`. With nothing answering it asks once more and then throws the unreachable `MachaConnectionError`. A client that read a 401 from a library call as "sign in" should branch on `SessionRefusedError` instead. None told yet.
 
 - **The viewer's stores are per account** (`5be221e`, on `develop`, unreleased; Tom, 2026-12-01). `ContinueWatchingStore`, `ReadingPositionStore`, `PlaybackQueueStore`, `PlaylistStore` and `MusicPlaylistStore` take the session's `username` second, and a host builds new ones when the account changes. The device's existing data goes to the first named account to read it. Every client constructs these stores, so each must pass the account; none told yet.
 
