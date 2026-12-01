@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fixedBearerToken, NO_AUTH, SessionManager, SessionNotStartedError } from './SessionManager.js';
+import { fixedBearerToken, NO_AUTH, SessionManager, SessionNotStartedError, SessionRefusedError } from './SessionManager.js';
 import { bootstrapEndpoints, EndpointRegistry } from '../cluster/EndpointRegistry.js';
 import { configureMachaHost, memoryStorage } from '../runtime/host.js';
 import * as SessionAuth from './SessionAuth.js';
@@ -97,6 +97,57 @@ describe('SessionManager', () => {
 
     expect(manager.lastMintFailure).toMatchObject({ reason: 'unreachable' });
     expect(manager.lastMintFailure?.status).toBeUndefined();
+  });
+
+  describe('a request while there is no token (Tom, 2026-12-01)', () => {
+    it('refuses with the reason after the cluster refused, sends nothing, and does not ask again on a timer', async () => {
+      vi.useFakeTimers();
+      const mint = vi.spyOn(SessionAuth, 'mintSessionAnyNode')
+        .mockRejectedValue(new SessionAuthError('Could not start a session: anonymous access is disabled', 403, 'anonymous_disabled'));
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const manager = new SessionManager();
+
+      manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
+      await vi.waitFor(() => expect(manager.lastMintFailure?.reason).toBe('refused'));
+      const failure = await manager.fetch('http://a/x').catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(SessionRefusedError);
+      expect(failure).toMatchObject({ status: 403, code: 'anonymous_disabled' });
+      expect(failure).not.toBeInstanceOf(MachaConnectionError);
+      expect(fetchMock).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(mint).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks once more when nothing answered, and sends with the token it gets', async () => {
+      vi.spyOn(SessionAuth, 'mintSessionAnyNode')
+        .mockRejectedValueOnce(new Error('unreachable'))
+        .mockResolvedValue({ token: 'token-b', expiresAtMs: Date.now() + DAY_MS });
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const manager = new SessionManager();
+
+      manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
+      await vi.waitFor(() => expect(manager.lastMintFailure?.reason).toBe('unreachable'));
+      await manager.fetch('http://a/x');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(new Headers(fetchMock.mock.calls[0][1].headers).get('Authorization')).toBe('Bearer token-b');
+    });
+
+    it('reports unreachable rather than sending with no token when the second ask fails too', async () => {
+      vi.spyOn(SessionAuth, 'mintSessionAnyNode').mockRejectedValue(new Error('unreachable'));
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+      vi.stubGlobal('fetch', fetchMock);
+      const manager = new SessionManager();
+
+      manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
+      await vi.waitFor(() => expect(manager.lastMintFailure?.reason).toBe('unreachable'));
+
+      await expect(manager.fetch('http://a/x')).rejects.toBeInstanceOf(MachaConnectionError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 
   it('clears the reason the moment a session is adopted', async () => {

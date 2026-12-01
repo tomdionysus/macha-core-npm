@@ -6,7 +6,7 @@ import { isSessionRefusal, mintSessionAnyNode, revokeSessionAnyNode, SessionAuth
 import { createClientLogger } from '../diagnostics/ClientLog.js';
 import type { CurrentSession, UserRole } from './UsersApi.js';
 import { mergeRequestHeaders } from './httpCompat.js';
-import { MachaConnectionError, reportClusterReachable, reportClusterUnreachable } from './serverConnection.js';
+import { MachaConnectionError, reportClusterReachable, reportClusterUnreachable, serverUnreachable } from './serverConnection.js';
 import type { EndpointRegistry } from '../cluster/EndpointRegistry.js';
 
 /**
@@ -253,6 +253,29 @@ export class SessionNotStartedError extends MachaConnectionError {
       ? 'The Macha session manager has not been started, so this request has nothing to authenticate against.'
       : 'The Macha session manager was stopped, so this request has nothing to authenticate against.');
     this.name = 'SessionNotStartedError';
+  }
+}
+
+/**
+ * `fetch()` was called while there is no session because the cluster refused
+ * one: a node answered the mint and said no (`anonymous_disabled` on a cluster
+ * that requires an account, say). Nothing was sent, since a request with no
+ * token can only be answered 401.
+ *
+ * **Not a `MachaConnectionError`**: a node was reached and stated a policy,
+ * so an offline fallback is the wrong answer. The host shows sign-in;
+ * `failure` is what the node said (`SessionManager.lastMintFailure`).
+ * `signIn` or a fresh `start()` is what ends it: core does not ask again on a
+ * timer, because the answer would be the same (Tom, 2026-12-01).
+ */
+export class SessionRefusedError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+  constructor(public readonly failure: SessionMintFailure) {
+    super(`The Macha cluster refused a session: ${failure.message}`);
+    this.name = 'SessionRefusedError';
+    if (failure.status !== undefined) this.status = failure.status;
+    if (failure.code !== undefined) this.code = failure.code;
   }
 }
 
@@ -571,8 +594,14 @@ export class SessionManager implements AuthenticatedFetch {
    *   the time it arrives (a slow request overlapping someone else's re-mint)
    *   must not mint again (that would clobber the good new session), so it
    *   just retries with the current one.
-   * - If re-minting fails there is nothing better to retry with: the
-   *   original 401 is returned, and the failure-retry timer owns recovery.
+   * - **It never sends a request with no token** (Tom, 2026-12-01). After the
+   *   cluster refused a session it throws {@link SessionRefusedError}, and
+   *   core does not ask again until `signIn` or a fresh `start()`. When
+   *   nothing answered, it asks once more now; if that fails too it throws
+   *   the unreachable `MachaConnectionError`, and the 10 s retry continues.
+   * - If a re-mint after a 401 is refused, it throws `SessionRefusedError`;
+   *   if nothing answered, the original 401 is returned and the retry timer
+   *   owns recovery.
    *
    * **This doc used to be attached to `authorization()`**, one method up,
    * promising a wait that the code did not perform. A client read the promise,
@@ -581,6 +610,18 @@ export class SessionManager implements AuthenticatedFetch {
   async fetch(url: string, init: RequestInit = {}): Promise<Response> {
     if (!this.registry) throw new SessionNotStartedError(this.started ? 'stopped' : 'not-started');
     if (this.token === undefined && this.inFlight) await this.inFlight;
+    // Never send a request with no token: it can only be answered 401, and a
+    // bare 401 reads as the server rejecting the request rather than as "you
+    // are not signed in" (Tom, 2026-12-01). A refusal is final until the
+    // person signs in; with nothing answering, ask once now, coalesced with
+    // any mint in flight, rather than leave the request to the 10 s retry.
+    if (this.token === undefined) {
+      if (this.mintFailure?.reason !== 'refused') await this.mint();
+      if (this.token === undefined) {
+        if (this.mintFailure?.reason === 'refused') throw new SessionRefusedError(this.mintFailure);
+        throw serverUnreachable();
+      }
+    }
     const sent = this.token;
     const response = await this.send(url, init, sent);
     if (response.status !== 401 || sent === undefined) return response;
@@ -607,6 +648,7 @@ export class SessionManager implements AuthenticatedFetch {
     if (rejectedIsCurrent) this.token = undefined;
     await (rejectedIsCurrent ? this.mint() : this.inFlight ?? Promise.resolve());
     const current = this.token;
+    if (current === undefined && this.mintFailure?.reason === 'refused') throw new SessionRefusedError(this.mintFailure);
     if (current === undefined || current === sent) return response;
     return this.send(url, init, current);
   }
@@ -788,7 +830,12 @@ export class SessionManager implements AuthenticatedFetch {
       // to check a server that is up and working exactly as configured.
       // `isGatewayConnectionFailure`, one file over, draws this distinction
       // for every other request in the package.
-      if (this.mintFailure.reason !== 'refused') reportClusterUnreachable();
+      //
+      // And only "we could not ask" is worth asking again on a timer. A
+      // refusal is the cluster's policy, and asking every 10 s changes nothing
+      // (Tom, 2026-12-01); `signIn` or a fresh `start()` ends it.
+      if (this.mintFailure.reason === 'refused') return;
+      reportClusterUnreachable();
       this.armTimer(() => { void this.mint(); }, RETRY_AFTER_MINT_FAILURE_MS);
     }
   }
