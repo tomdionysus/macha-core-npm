@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mintSession, mintSessionAnyNode, revokeSessionAnyNode, SESSION_HEDGE_MS, SessionAuthError, tokenVerdictAnyNode, validateSessionAnyNode } from './SessionAuth.js';
+import { mintSession, mintSessionAnyNode, renewSessionAnyNode, revokeSessionAnyNode, SESSION_HEDGE_MS, SessionAuthError, tokenVerdictAnyNode, validateSessionAnyNode } from './SessionAuth.js';
 import { bootstrapEndpoints, EndpointRegistry } from '../cluster/EndpointRegistry.js';
 import { DEFAULT_REQUEST_TIMEOUT_MS } from './httpCompat.js';
 import { MachaConnectionError } from './serverConnection.js';
@@ -518,5 +518,41 @@ describe('tokenVerdictAnyNode', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('down'); }));
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
     await expect(tokenVerdictAnyNode(registry, 'token')).resolves.toBe('unknown');
+  });
+});
+
+describe('renewSessionAnyNode (server 0.98.0)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+  it('renews with the bearer, keeping the token, and reads the new expiry', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ status: 'ok', expires_at: 5_000, renewable_until: 9_000 }, 200));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(renewSessionAnyNode(new EndpointRegistry(bootstrapEndpoints(['http://a'])), 'token-a'))
+      .resolves.toEqual({ expiresAtMs: 5_000, renewableUntilMs: 9_000 });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('http://a/api/v1/session');
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.method).toBe('PATCH');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer token-a');
+  });
+
+  it('walks past a node without the route to one that renews, and answers none when no node has it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.startsWith('http://old')
+      ? json({ error: { code: 'not_found', message: 'no route' } }, 404)
+      : json({ status: 'ok', expires_at: 5_000 }, 200))));
+    await expect(renewSessionAnyNode(new EndpointRegistry(bootstrapEndpoints(['http://old', 'http://new'])), 't'))
+      .resolves.toEqual({ expiresAtMs: 5_000 });
+
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'method_not_allowed', message: 'no' } }, 405)));
+    await expect(renewSessionAnyNode(new EndpointRegistry(bootstrapEndpoints(['http://old', 'http://older'])), 't'))
+      .resolves.toBeUndefined();
+  });
+
+  it('throws a 401 for the caller to put to the cluster', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'unauthorized', message: 'invalid session' } }, 401)));
+    await expect(renewSessionAnyNode(new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b'])), 't'))
+      .rejects.toMatchObject({ status: 401 });
   });
 });

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixedBearerToken, NO_AUTH, SessionManager, SessionNotStartedError, SessionRefusedError } from './SessionManager.js';
 import { bootstrapEndpoints, EndpointRegistry } from '../cluster/EndpointRegistry.js';
 import { configureMachaHost, memoryStorage } from '../runtime/host.js';
@@ -8,6 +8,12 @@ import { MachaConnectionError, reportClusterReachable } from './serverConnection
 import { subscribeConnectionState } from '../runtime/events.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+// No test here reaches a real node for a renewal. Absent unless a test says
+// otherwise, as on a node before server 0.98.0.
+beforeEach(() => {
+  vi.spyOn(SessionAuth, 'renewSessionAnyNode').mockResolvedValue(undefined);
+});
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>();
@@ -97,6 +103,76 @@ describe('SessionManager', () => {
 
     expect(manager.lastMintFailure).toMatchObject({ reason: 'unreachable' });
     expect(manager.lastMintFailure?.status).toBeUndefined();
+  });
+
+  describe('renewing a session in use (server 0.98.0; Tom, 2026-12-01)', () => {
+    it('renews about daily, keeps the token, and never re-mints while renewal works', async () => {
+      vi.useFakeTimers();
+      const mint = vi.spyOn(SessionAuth, 'mintSessionAnyNode').mockResolvedValue({
+        token: 'token-a', expiresAtMs: Date.now() + 30 * DAY_MS, username: 'alice',
+      });
+      const renew = vi.spyOn(SessionAuth, 'renewSessionAnyNode')
+        .mockImplementation(async () => ({ expiresAtMs: Date.now() + 30 * DAY_MS, renewableUntilMs: Date.now() + 365 * DAY_MS }));
+      const storage = memoryStorage();
+      const manager = new SessionManager(storage);
+
+      manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(DAY_MS - 1_000);
+      expect(renew).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(renew).toHaveBeenCalledTimes(1);
+      expect(renew).toHaveBeenLastCalledWith(expect.anything(), 'token-a');
+
+      // Forty days of daily use, past the first session's 30.
+      await vi.advanceTimersByTimeAsync(40 * DAY_MS);
+      expect(mint).toHaveBeenCalledTimes(1);
+      expect(renew.mock.calls.length).toBeGreaterThanOrEqual(40);
+      expect(await manager.authorization()).toBe('Bearer token-a');
+      const cached = JSON.parse(storage.getItem('macha.core.session') ?? '{}') as { expiresAtMs: number };
+      expect(cached.expiresAtMs).toBeGreaterThan(Date.now() + 28 * DAY_MS);
+    });
+
+    it('stops renewing at the maximum lifetime, and asks for a session again at expiry', async () => {
+      vi.useFakeTimers();
+      const start = Date.now();
+      const mint = vi.spyOn(SessionAuth, 'mintSessionAnyNode').mockResolvedValue({
+        token: 'token-a', expiresAtMs: start + 30 * DAY_MS,
+      });
+      const renew = vi.spyOn(SessionAuth, 'renewSessionAnyNode')
+        .mockResolvedValue({ expiresAtMs: start + 31 * DAY_MS, renewableUntilMs: start + 31 * DAY_MS });
+      const manager = new SessionManager(memoryStorage());
+
+      manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
+      await vi.advanceTimersByTimeAsync(DAY_MS);
+      expect(renew).toHaveBeenCalledTimes(1);
+
+      // Not renewed again, and nothing new until the extended expiry, day 31.
+      await vi.advanceTimersByTimeAsync(29 * DAY_MS);
+      expect(renew).toHaveBeenCalledTimes(1);
+      expect(mint).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(DAY_MS);
+      expect(mint).toHaveBeenCalledTimes(2);
+    });
+
+    it('drops a token the cluster refuses at renewal, and keeps one only a node refuses', async () => {
+      vi.useFakeTimers();
+      const mint = vi.spyOn(SessionAuth, 'mintSessionAnyNode').mockResolvedValue({
+        token: 'token-a', expiresAtMs: Date.now() + 30 * DAY_MS,
+      });
+      vi.spyOn(SessionAuth, 'renewSessionAnyNode').mockRejectedValue(new SessionAuthError('revoked', 401));
+      const verdict = vi.spyOn(SessionAuth, 'tokenVerdictAnyNode').mockResolvedValueOnce('accepted').mockResolvedValue('refused');
+      const manager = new SessionManager(memoryStorage());
+
+      manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
+      await vi.advanceTimersByTimeAsync(DAY_MS);
+      expect(verdict).toHaveBeenCalledTimes(1);
+      expect(mint).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(verdict).toHaveBeenCalledTimes(2);
+      expect(mint).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('names the account for the per-account stores, publishes it, and forgets it on sign-out', async () => {
@@ -480,6 +556,8 @@ describe('SessionManager', () => {
     const mint = vi.spyOn(SessionAuth, 'mintSessionAnyNode')
       .mockResolvedValueOnce({ token: 'token-a', expiresAtMs: Date.now() + 2 * DAY_MS })
       .mockResolvedValue({ token: 'token-b', expiresAtMs: Date.now() + 30 * DAY_MS });
+    // A node before server 0.98.0 (the file's default): no renewal, so the
+    // old re-mint applies.
     const manager = new SessionManager();
 
     manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
@@ -640,7 +718,7 @@ describe('SessionManager cached-session validation (Law 2: never make the viewer
 
     expect(mint).toHaveBeenCalledTimes(1);
     expect(JSON.parse(storage.getItem('macha.core.session') ?? '')).toEqual({
-      token: 'fresh-token', expiresAtMs: expect.any(Number),
+      token: 'fresh-token', expiresAtMs: expect.any(Number), issuedAtMs: expect.any(Number),
     });
   });
 
