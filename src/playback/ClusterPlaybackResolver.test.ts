@@ -1130,11 +1130,20 @@ describe('a close the ladder gave up on', () => {
   // 120-second unused-idle never applies and it holds one of max_sessions
   // (8 on es-1, node-wide across every account) for the full session_idle_ms.
 
+  // The node these tests use, and the only one whose closes they count.
+  // Earlier tests leave close ladders running on real timers that nothing can
+  // cancel, and each attempt calls whatever `fetch` is stubbed when it fires.
+  // Counting every DELETE let one of those land here in a slow full run and
+  // read as a sixth attempt: the flake recorded on 2026-10-04 (2 in about 13
+  // full runs, never alone). A node address of their own makes it impossible.
+  const NODE = 'http://stranded-close.test';
+
   function deleteFailingFetch(sessionBody: (id: string) => string) {
     const deletes: string[] = [];
     let deletesFail = true;
     const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
       if ((init?.method ?? 'GET').toUpperCase() === 'DELETE') {
+        if (!String(url).startsWith(NODE)) return new Response(null, { status: 404 });
         deletes.push(String(url));
         if (deletesFail) throw new TypeError('Failed to fetch');
         return new Response(null, { status: 404 });
@@ -1151,11 +1160,15 @@ describe('a close the ladder gave up on', () => {
     try {
       const { fetchMock, deletes, reachable } = deleteFailingFetch((id) => JSON.stringify(wireSession(id)));
       vi.stubGlobal('fetch', fetchMock);
-      const registry = new EndpointRegistry(bootstrapEndpoints(['http://a']));
+      const registry = new EndpointRegistry(bootstrapEndpoints([NODE]));
       const resolver = new ClusterPlaybackResolver(registry, undefined, 5_000);
 
       const dead = await resolver.resolve(media, capabilities, undefined, { mode: 'direct' });
       await resolver.regenerate(dead, media, capabilities, 30_000, { mode: 'direct' });
+
+      // What an earlier test's leaked ladder does when it fires mid-test: a
+      // close to its own node through this test's stub. Not this node's.
+      await fetch('http://a/api/v1/playback/sessions/leaked', { method: 'DELETE' });
 
       // The ladder is five attempts over ~31 s. Nothing is remembered until it
       // has actually given up - before that it is still trying, and a second
@@ -1180,7 +1193,7 @@ describe('a close the ladder gave up on', () => {
     // holds answers 404, which is already treated as success.
     const { fetchMock, reachable } = deleteFailingFetch((id) => JSON.stringify(wireSession(id)));
     vi.stubGlobal('fetch', fetchMock);
-    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a']));
+    const registry = new EndpointRegistry(bootstrapEndpoints([NODE]));
     const resolver = new ClusterPlaybackResolver(registry, undefined, 5_000);
     const dead = await resolver.resolve(media, capabilities, undefined, { mode: 'direct' });
     await resolver.regenerate(dead, media, capabilities, 30_000, { mode: 'direct' });

@@ -120,7 +120,6 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 
 ## With the server, or watching
 
-- **A flaky test:** `ClusterPlaybackResolver.test.ts` "retries the close when that node next answers" failed in 2 of about 13 full runs on 2026-10-04, never alone. Not resolved.
 - **AC-3 audio-copy remux stall.** The server's; `delay_moov` is disproved as the cause. *(archive)*
 - **A deleted direct-play session keeps streaming** (8 minutes on the TV set). The server's. *(archive)*
 - **The Android TV freeze: cause unconfirmed.** Bounded at 48 s by `superviseRecovery`, so the next one leaves a `client_recovery_deadline` line. *(archive)*
