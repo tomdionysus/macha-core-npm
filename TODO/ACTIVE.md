@@ -92,7 +92,6 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **A node substitutes a remux for a transcode and says so in the payload**, and core never reads it. *(archive)*
 - **A remux the server cannot plan, from server 0.98.0.** Tom, 2026-12-01: the server does not change what a client asked for. 0.98.0 removes the silent fallback to H.264 (`media_engine.cpp:2319-2329`, `allow_video_transcode_fallback`) and refuses create, PATCH and the cached-plan path alike with `422 remux_unavailable`, reason `unusable_keyframe_index`, scope `request`, `alternative_may_succeed: true`. Core is to choose a transcode on that refusal, uncharged. Until 0.98.0 deploys, `performedMode` / `modeHonoured` stay the guard. Not built.
 - **A 5 s preflight budget discards healthy standbys**: the web owns the budget, core the window. *(archive)*
-- **The encoder speed on the wire since server 0.47.0 is unread.** Check whether `transcode_rates` (0.70.0) has overtaken it. *(archive)*
 - **`look_ahead_ms` can describe a gate the running generation will not honour.** One narrow fix is core's; the rest is the server's. *(archive)*
 - **Where core's start-cost estimate comes from.** Asked of the server 2026-09-23. If the answer is nothing, remove the evidence store and `startCostEstimate`; start progress (0.69.0) may have answered it. *(archive)*
 - **Throughput:** the axis may rarely rank, because two samples are needed and the health cycle produces none; forgetting `recordTransferByUrl` is invisible, and core could say so in the abstention reason. *(archive)*
