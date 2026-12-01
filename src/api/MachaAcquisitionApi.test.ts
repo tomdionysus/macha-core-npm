@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { IngestFileErrorCode } from './AcquisitionApi.js';
-import { acquisitionError, MachaAcquisitionApi, torrentHeldBy } from './MachaAcquisitionApi.js';
+import { FAILED_FILES_PRESENT_CODE, type IngestFileErrorCode } from './AcquisitionApi.js';
+import { acquisitionError, clearFailedFiles, MachaAcquisitionApi, torrentHeldBy } from './MachaAcquisitionApi.js';
 import { endpointFailure, playbackFailureCode } from '../cluster/endpointFailure.js';
 import { fixedBearerToken } from './SessionManager.js';
 
@@ -109,6 +109,58 @@ describe('MachaAcquisitionApi', () => {
       '/api/v1/torrents/jobs/torrent-1/cancel',
       '/api/v1/torrents/jobs/torrent-1/clear',
       '/api/v1/ingest/jobs/ingest-1/clear',
+    ]);
+  });
+});
+
+describe('a clear that asks first (server 0.97.0)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const refusal = {
+    status: 'failed_files_present',
+    error: { code: 'failed_files_present', message: 'clearing would delete files that failed to import' },
+    failed_files: [
+      { index: 2, source_path: 'Show/S01E03.mkv', error_code: 'size_mismatch', error: 'size changed' },
+      { source_path: 'no index' },
+      { index: 5, source_path: 'Show/S01E06.mkv', error_code: null, error: null },
+    ],
+  };
+
+  it('lists the failed files, through the cluster wrapping too', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(refusal, 409)));
+    const error = await new MachaAcquisitionApi('http://node.test').clearTorrent('t-1').catch((e: unknown) => e);
+    const expected = [
+      { index: 2, source_path: 'Show/S01E03.mkv', error_code: 'size_mismatch', error: 'size changed' },
+      { index: 5, source_path: 'Show/S01E06.mkv', error_code: null, error: null },
+    ];
+
+    expect(error).toMatchObject({ status: 409, code: FAILED_FILES_PRESENT_CODE });
+    expect(clearFailedFiles(error)).toEqual(expected);
+    expect(clearFailedFiles(endpointFailure('fi-1', 'http://node.test', error))).toEqual(expected);
+  });
+
+  it('reads no failed files from any other refusal', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ ...refusal, error: { code: 'invalid_state', message: 'no' } }, 409)));
+    const error = await new MachaAcquisitionApi('http://node.test').clearIngest('i-1').catch((e: unknown) => e);
+    expect(clearFailedFiles(error)).toBeUndefined();
+  });
+
+  it("sends the person's answer as the body, and no body without one", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ cleared: true }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new MachaAcquisitionApi('');
+
+    await api.clearTorrent('t-1');
+    await api.clearTorrent('t-1', { source: 'keep' });
+    await api.clearIngest('i-1', { source: 'delete' });
+
+    const bodies = fetchMock.mock.calls.map((call) => (call[1] as RequestInit).body);
+    expect(bodies).toEqual([undefined, JSON.stringify({ source: 'keep' }), JSON.stringify({ source: 'delete' })]);
+    expect((fetchMock.mock.calls[1]?.[1] as RequestInit).headers).toMatchObject({ 'Content-Type': 'application/json' });
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      '/api/v1/torrents/jobs/t-1/clear',
+      '/api/v1/torrents/jobs/t-1/clear',
+      '/api/v1/ingest/jobs/i-1/clear',
     ]);
   });
 });

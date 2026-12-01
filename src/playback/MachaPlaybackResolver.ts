@@ -76,10 +76,11 @@ interface WireSession {
    * Where the generation's media actually begins on the title's timeline:
    * the first sample the client receives.
    *
-   * **Not necessarily the position that was asked for.** A remux generation
-   * begins at the last keyframe at or before the request, because a stream
-   * copy has no decoder and an fMP4 fragment's first sample must be a sync
-   * sample. `seek_offset_ms` carries the remainder.
+   * **Not necessarily the position that was asked for.** A generation that
+   * copies its video (remux, and from server 0.97.0 a transcode with
+   * `output.video.transform: copy`) begins at the last keyframe at or before
+   * the request, because a stream copy has no decoder and an fMP4 fragment's
+   * first sample must be a sync sample. `seek_offset_ms` carries the remainder.
    */
   seek_ms: number;
   /**
@@ -91,8 +92,10 @@ interface WireSession {
    * that was asked for and nothing between the request and the stream start
    * can go missing.
    *
-   * Zero exactly when the mode can be frame-accurate: always for transcode and
-   * direct, and for remux when the request already sits on a keyframe.
+   * Zero exactly when the generation can be frame-accurate: always for direct
+   * and a video transcode, and for copied video (remux, or from server 0.97.0
+   * a transcode of the audio alone) when the request already sits on a
+   * keyframe. Core reads it the same way in every mode.
    */
   seek_offset_ms?: number;
   /**

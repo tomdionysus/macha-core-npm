@@ -282,6 +282,23 @@ export interface CatalogueConversion extends ConversionRef {
   retryAfterMs?: number;
 }
 
+/** What a skippable stretch is (server 0.97.0). Open to kinds a later server adds. */
+export type MediaSegmentKind = 'intro' | 'recap' | 'credits' | 'preview' | (string & {});
+
+/** Where the server learned of a segment: `chapter` (the file's own chapter names) in 0.97.0. */
+export type MediaSegmentSource = 'chapter' | (string & {});
+
+/** One skippable stretch of a media file, in milliseconds on the title's timeline. */
+export interface MediaSegment {
+  kind: MediaSegmentKind;
+  start_ms: number;
+  end_ms: number;
+  source: MediaSegmentSource;
+}
+
+/** `422`: segments asked of a book, which has no timeline. */
+export const SEGMENTS_NOT_APPLICABLE_CODE = 'segments_not_applicable';
+
 export interface CatalogueApi {
   status(signal?: AbortSignal): Promise<CatalogueStatus>;
   /** `filter` narrows to a book's references (server 0.92.0), as `parent` narrows to children. */
@@ -317,6 +334,15 @@ export interface CatalogueApi {
    * them. An older node ignores it.
    */
   search(query: string, limit?: number, signal?: AbortSignal, filter?: CatalogueSearchFilter): Promise<CatalogueItem[]>;
+  /**
+   * The skippable stretches of one media file (server 0.97.0): intro, recap,
+   * credits and preview, in the order the server sends them. Empty when the
+   * file has none. A book is refused `422 segments_not_applicable`
+   * (`SEGMENTS_NOT_APPLICABLE_CODE`). A node before 0.97.0 does not have the
+   * route and answers `404 not_found`, which reads the same as an unknown
+   * media id. Not cached: the server answers it `no-cache`.
+   */
+  segments(mediaId: string, signal?: AbortSignal): Promise<MediaSegment[]>;
   putArtwork(itemId: string, role: string, mimeType: string, data: Blob): Promise<CatalogueArtwork>;
   artwork(id: string, signal?: AbortSignal): Promise<Blob>;
   /**
