@@ -130,6 +130,12 @@ export function retryableEndpointFailure(error: unknown): boolean {
  * empty the candidate list. Trying the next node for the same title is still
  * right; recording the node as unhealthy is not.
  */
+/** `429`: the account holds as many playback sessions as this node allows it (server 0.48.0). */
+export const ACCOUNT_SESSION_LIMIT_CODE = 'account_session_limit';
+
+/** `429`: the account holds as many transcodes as this node allows it. */
+export const ACCOUNT_TRANSCODE_LIMIT_CODE = 'account_transcode_limit';
+
 /**
  * Server error codes that describe the **account**, not the node and not the
  * title.
@@ -170,7 +176,14 @@ export function retryableEndpointFailure(error: unknown): boolean {
  * full and the charge is earned.
  */
 const ACCOUNT_SCOPED_FAILURE_CODES: ReadonlySet<string> = new Set([
-  'account_session_limit',
+  ACCOUNT_SESSION_LIMIT_CODE,
+  // The per-account transcode cap, on create, PATCH and from server 0.97.0 a
+  // reclaimed pipeline's restart. The same premise came back with it: the
+  // server's comment beside the refusal says "Same on every node", and
+  // `account_transcodes_locked` (playback.cpp:2000) counts that node's own
+  // session map and its own reservations, nothing replicated. Another node
+  // counts from its own zero, so it walks uncharged like the session cap.
+  ACCOUNT_TRANSCODE_LIMIT_CODE,
 ]);
 
 /**
@@ -457,8 +470,17 @@ export function playbackFailureDetail(error: unknown): string | undefined {
 }
 
 export function isAccountSessionLimit(error: unknown): boolean {
-  const code = playbackFailureCode(error);
-  return code !== undefined && ACCOUNT_SCOPED_FAILURE_CODES.has(code);
+  return playbackFailureCode(error) === ACCOUNT_SESSION_LIMIT_CODE;
+}
+
+/**
+ * The account holds as many transcodes as one node allows it
+ * (`429 account_transcode_limit`). Remux or Direct Play needs no transcode
+ * and may succeed on the same node; another node may also have room, since
+ * the count is that node's own.
+ */
+export function isAccountTranscodeLimit(error: unknown): boolean {
+  return playbackFailureCode(error) === ACCOUNT_TRANSCODE_LIMIT_CODE;
 }
 
 /**

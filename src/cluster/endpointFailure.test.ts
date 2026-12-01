@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MachaPlaybackError } from '../playback/MachaPlaybackResolver.js';
 import { MachaApiError } from '../api/MachaCatalogueApi.js';
-import { endpointFailure, failureBlamesEndpoint, playbackFailureDetail, isAccountSessionLimit, isPerTitleFailure, MachaClusterRouteError, playbackFailureCode, playbackFailureStatus, retryableEndpointFailure, unreachableEndpointFailure } from './endpointFailure.js';
+import { endpointFailure, failureBlamesEndpoint, playbackFailureDetail, isAccountSessionLimit, isAccountTranscodeLimit, isPerTitleFailure, MachaClusterRouteError, playbackFailureCode, playbackFailureStatus, retryableEndpointFailure, unreachableEndpointFailure } from './endpointFailure.js';
 
 describe('per-title failure classification', () => {
   it('does not treat one title’s pipeline failure as node health evidence', () => {
@@ -154,6 +154,20 @@ describe('reading the machine code a host is meant to act on', () => {
       Object.assign(new Error('resource limit'), { status: 429, code: 'resource_limit' }));
     expect(isAccountSessionLimit(nodeFull)).toBe(false);
     expect(playbackFailureCode(nodeFull)).toBe('resource_limit');
+  });
+
+  it('walks past an account at its transcode cap without charging the node, and names it apart from the session cap', () => {
+    // The server counts the cap per node (account_transcodes_locked reads its
+    // own session map), whatever the comment beside the refusal says, so the
+    // next node may have room and this one is not unwell.
+    const capped = Object.assign(new Error('account transcode limit'), {
+      status: 429, code: 'account_transcode_limit', scope: 'request', node_healthy: true,
+    });
+    expect(retryableEndpointFailure(capped)).toBe(true);
+    expect(failureBlamesEndpoint(capped)).toBe(false);
+    const wrapped = endpointFailure('node-a', 'http://a', capped);
+    expect(isAccountTranscodeLimit(wrapped)).toBe(true);
+    expect(isAccountSessionLimit(wrapped)).toBe(false);
   });
 });
 
