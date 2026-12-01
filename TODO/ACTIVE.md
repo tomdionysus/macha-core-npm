@@ -91,13 +91,12 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **The 5.2 s stall at `source-activate`**: activation hands the player a new source and empties a buffer that still held about a minute. *(archive)*
 - **A node substitutes a remux for a transcode and says so in the payload**, and core never reads it. *(archive)*
 - **`fetch` returns a bare 401 when the mint failed.** Core refuses only when there is no registry. *(archive)*
-- **The standby windows are literals** (`ALTERNATE_RECOVERY_WINDOW_MS` 30 s, the transcode one 8 s) where the node reports `pipeline_idle_ms`. Core's half can be done now. *(archive)*
 - **A 5 s preflight budget discards healthy standbys**: the web owns the budget, core the window. *(archive)*
 - **The encoder speed on the wire since server 0.47.0 is unread.** Check whether `transcode_rates` (0.70.0) has overtaken it. *(archive)*
 - **`look_ahead_ms` can describe a gate the running generation will not honour.** One narrow fix is core's; the rest is the server's. *(archive)*
 - **Where core's start-cost estimate comes from.** Asked of the server 2026-09-23. If the answer is nothing, remove the evidence store and `startCostEstimate`; start progress (0.69.0) may have answered it. *(archive)*
 - **Throughput:** the axis may rarely rank, because two samples are needed and the health cycle produces none; forgetting `recordTransferByUrl` is invisible, and core could say so in the abstention reason. *(archive)*
-- **Probe a standby before promoting it**: `engine_running` and `segments_ready` are absent when the engine was reclaimed. *(archive)*
+- **Probe a standby before promoting it**: `engine_running` and `segments_ready` are absent when the engine was reclaimed. *(archive)* Server 0.97.0 restarts a reclaimed pipeline on a fragment request instead of answering 404, so a promotion onto one costs a cold start rather than a failure; recheck whether the probe still earns its request once 0.97.0 is live.
 - **The `Platform`/`Player` contract** has three gaps, with RN consumers waiting. *(archive)*
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **Artwork**: two residues and a documented gap. *(archive)*
