@@ -357,6 +357,25 @@ export class SessionManager implements AuthenticatedFetch {
   }
 
   /**
+   * The account the current session belongs to, as the server named it, for
+   * the per-account stores (`ContinueWatchingStore` and the rest; see
+   * `machaAccountKey`). `undefined` is no account, or not yet known: read it
+   * with `isReady`, and build the stores once that is true, so they are not
+   * built for no account and rebuilt a moment later. Every change is
+   * published through `subscribe()`; `signOut` clears it.
+   *
+   * It names the account until another is adopted or the viewer signs out,
+   * not only while a token is held: a re-mint after a 401 drops the token for
+   * a moment, and stores rebuilt on every such moment would flash empty.
+   *
+   * A node too old to state `username` leaves it `undefined`, which keys the
+   * stores as no account rather than inventing one.
+   */
+  get username(): string | undefined {
+    return this.sessionUsername;
+  }
+
+  /**
    * Why the last mint failed, or `undefined` if the current session is good.
    *
    * Cleared the moment a session is adopted, and every change to it is

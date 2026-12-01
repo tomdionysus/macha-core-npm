@@ -99,6 +99,26 @@ describe('SessionManager', () => {
     expect(manager.lastMintFailure?.status).toBeUndefined();
   });
 
+  it('names the account for the per-account stores, publishes it, and forgets it on sign-out', async () => {
+    vi.spyOn(SessionAuth, 'mintSessionAnyNode').mockResolvedValue({
+      token: 'token-a', expiresAtMs: Date.now() + DAY_MS, username: 'alice',
+    });
+    vi.spyOn(SessionAuth, 'revokeSessionAnyNode').mockResolvedValue();
+    const manager = new SessionManager(memoryStorage());
+    const seen: (string | undefined)[] = [];
+    manager.subscribe(() => seen.push(manager.username));
+
+    expect(manager.username).toBeUndefined();
+    manager.start(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
+    await vi.waitFor(() => expect(manager.isReady).toBe(true));
+    expect(manager.username).toBe('alice');
+    expect(seen).toContain('alice');
+
+    await manager.signOut();
+    expect(manager.username).toBeUndefined();
+    expect(seen.at(-1)).toBeUndefined();
+  });
+
   describe('a request while there is no token (Tom, 2026-12-01)', () => {
     it('refuses with the reason after the cluster refused, sends nothing, and does not ask again on a timer', async () => {
       vi.useFakeTimers();
