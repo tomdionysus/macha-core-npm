@@ -8,6 +8,16 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## 0.24.0, published 2026-12-02 (`gitHead` `953d101`)
+
+On Tom's word, for the Android TV client's 0.11.0. Tag `0.24.0` on `fd4293f`; the notes are in the tag. Since 0.23.0:
+
+- **Breaking:** the viewer's stores are per account (`5be221e`, `8b0800f` `SessionManager.username`); no request without a token, `SessionRefusedError` (`58b769f`).
+- Skip segments: `activeSegment`, `segmentSkip` (`d096fc4`); `segments` walks past a node older than the route (`fd3e8e3`, confirmed on the Samsung set).
+- Session renewal ahead of server 0.98.0 (`e3edfa9`, `7d569fb`, `318c3ac`).
+- `422 remux_unavailable` ahead of server 0.98.0: transcode the video, uncharged (`268811e`).
+- The stranded-close flake, by cause (`f1ba431`).
+
 ## 0.23.0, published 2026-12-01 (`gitHead` `49d04b4`)
 
 Since 0.22.0, newest first. Added on 2026-11-29 to 2026-12-01, past `13117a2`:
