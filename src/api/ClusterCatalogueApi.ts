@@ -111,8 +111,30 @@ export class ClusterCatalogueApi implements CatalogueApi {
     return this.read((api) => api.search(query, limit, signal, filter), signal);
   }
 
-  segments(mediaId: string, signal?: AbortSignal): Promise<MediaSegment[]> {
-    return this.read((api) => api.segments(mediaId, signal), signal);
+  /**
+   * From the first node that answers for the file. A `404` passes to the next
+   * node uncharged: during a rolling upgrade a node older than server 0.97.0
+   * has no such route (`not_found`, "endpoint not found"), and its answer hid
+   * the segments a newer node had (the Tizen set, 2026-12-02: dunfaire on
+   * 0.96.2 three times, macnessa on 0.97.0 answering intro and credits). A
+   * media no node has costs one request per node before the same `404`. Any
+   * other refusal, such as `422 segments_not_applicable`, ends the search.
+   */
+  async segments(mediaId: string, signal?: AbortSignal): Promise<MediaSegment[]> {
+    let lastMissing: MachaApiError | undefined;
+    const segments = await this.router.find(async (endpoint) => {
+      try {
+        return await this.api(endpoint).segments(mediaId, signal);
+      } catch (error) {
+        if (error instanceof MachaApiError && error.status === 404) {
+          lastMissing = error;
+          return undefined;
+        }
+        throw error;
+      }
+    }, signal);
+    if (segments) return segments;
+    throw lastMissing ?? new MachaApiError(`No node has segments for ${mediaId}.`, 404, 'not_found');
   }
 
   /**
