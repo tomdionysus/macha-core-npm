@@ -297,6 +297,8 @@ export function failureBlamesEndpoint(
   if (FAMILY_SCOPED_FAILURE_CODES.has(playbackFailureCode(error) ?? '')) return false;
   if (CAPABILITY_FAILURE_CODES.has(playbackFailureCode(error) ?? '')) return false;
   if (RELAYED_FAILURE_CODES.has(playbackFailureCode(error) ?? '')) return false;
+  // The file's keyframe index, not the node: it says itself the node is healthy.
+  if (isRemuxUnavailable(error)) return false;
   // A node that does not know a session answered, and is otherwise fine: its
   // health has nothing to do with which sessions reached it.
   if (playbackFailureStatus(error) === 401) return false;
@@ -481,6 +483,23 @@ export function isAccountSessionLimit(error: unknown): boolean {
  */
 export function isAccountTranscodeLimit(error: unknown): boolean {
   return playbackFailureCode(error) === ACCOUNT_TRANSCODE_LIMIT_CODE;
+}
+
+/**
+ * `422`: the node cannot copy this file's video, because its keyframe index is
+ * unusable (reason `unusable_keyframe_index`, scope `request`, the node
+ * healthy, `alternative_may_succeed`). Server 0.98.0, on create, PATCH and the
+ * cached-plan path alike; before it the node transcoded to H.264 silently.
+ */
+export const REMUX_UNAVAILABLE_CODE = 'remux_unavailable';
+
+/**
+ * The node will not copy this file's video, and a transcode may play it. A
+ * fact about the file and the request, not the node: it is not charged, and
+ * asking another node would meet the same index.
+ */
+export function isRemuxUnavailable(error: unknown): boolean {
+  return playbackFailureCode(error) === REMUX_UNAVAILABLE_CODE;
 }
 
 /**
