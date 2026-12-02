@@ -1,7 +1,7 @@
 import { withoutAvailability } from '../api/availability.js';
 import type { MediaSummary } from '../types.js';
 import { readAdoptedJson, removeAdopted, writeJson, type StorageLike } from './storage.js';
-import { machaClientKey } from '../runtime/storageKeys.js';
+import { machaAccountAdoptedKeys, machaAccountKey } from '../runtime/storageKeys.js';
 import { machaHost } from '../runtime/host.js';
 
 export interface PlaybackQueueState {
@@ -86,9 +86,10 @@ export class PlaybackQueueStore {
   private cached?: PlaybackQueueState;
   private cacheLoaded = false;
 
-  constructor(clientId: string, private readonly storage: StorageLike = machaHost().storage) {
-    this.key = machaClientKey(clientId, 'playbackQueue');
-    this.legacyKeys = [`macha.playbackQueue.v1.${clientId}`];
+  /** `account` is the session's `username`, undefined for none; see `machaAccountKey`. */
+  constructor(clientId: string, account: string | undefined, private readonly storage: StorageLike = machaHost().storage) {
+    this.key = machaAccountKey(clientId, account, 'playbackQueue');
+    this.legacyKeys = machaAccountAdoptedKeys(clientId, account, 'playbackQueue', [`macha.playbackQueue.v1.${clientId}`]);
   }
 
   /** Stable between mutations, as `useSyncExternalStore` requires. */

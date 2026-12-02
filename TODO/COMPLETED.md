@@ -8,9 +8,21 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
-## Unreleased on develop, since 0.22.0 (to 2026-11-29)
+## 0.23.0, published 2026-12-01 (`gitHead` `49d04b4`)
 
-On `develop` and pushed to `13117a2`, oldest last. None is on npm.
+Since 0.22.0, newest first. Added on 2026-11-29 to 2026-12-01, past `13117a2`:
+
+- `7fc2d45` Walk past an account at its transcode cap without charging the node (the server counts it per node; its "same on every node" comment was wrong, and the server corrected it for 0.97.0)
+- `bd2b04e` Read a file's skippable segments, from server 0.97.0
+- `4ad756a` Answer a clear that asks first, from server 0.97.0
+- `0968d2b` Report a node's refusal of an anonymous mint, not a later address's silence (Android TV)
+- `6c7f34c` Keep a paused remux pipeline warm for a player that cannot double buffer (Tizen only, Tom)
+- `f66e0e2` Keep a session one node refuses while the cluster accepts it, and walk past that node (dunfaire's 401s)
+- `4afac9c` Fail over to another node, not to another address of the node it left
+- `760f854` Report the last position seen when a stall fires, not the one that armed it
+- `41cbaab` Read server 0.93.4 to 0.95.4: ingest file failures, storage loss and nullable byte usage
+
+To `13117a2`, pushed by 2026-11-29:
 
 - `13117a2` Order books by free-text dates, as server 0.92.2 can send them
 - `426ba54` Say whether a book's file converts by the content type it is served with

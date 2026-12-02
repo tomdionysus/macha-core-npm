@@ -1,7 +1,7 @@
 import type { MediaSummary } from '../types.js';
 import { savedRow, savedTitle, type SavedTitle } from './savedTitle.js';
 import { readAdoptedJson, removeAdopted, type StorageLike } from './storage.js';
-import { machaClientKey } from '../runtime/storageKeys.js';
+import { machaAccountAdoptedKeys, machaAccountKey } from '../runtime/storageKeys.js';
 import { machaHost } from '../runtime/host.js';
 
 export interface MusicPlaylistEntry {
@@ -33,22 +33,24 @@ function newEntryId(index: number): string {
  * Android's read window cannot be read back. `PlaylistStore` is the
  * collection, with a row per playlist.
  */
-/** Where `MusicPlaylistStore` keeps a client's list, and its names before 2026-10-05. */
-export function musicPlaylistKey(clientId: string): string {
-  return machaClientKey(clientId, 'musicPlaylist');
+/** Where `MusicPlaylistStore` keeps an account's list on a client. */
+export function musicPlaylistKey(clientId: string, account: string | undefined): string {
+  return machaAccountKey(clientId, account, 'musicPlaylist');
 }
 
-export function legacyMusicPlaylistKeys(clientId: string): readonly string[] {
-  return [`macha.musicPlaylist.v1.${clientId}`];
+/** Its names before: device-wide (to 2026-12-01), then 0.10.0's. A named account only. */
+export function legacyMusicPlaylistKeys(clientId: string, account: string | undefined): readonly string[] {
+  return machaAccountAdoptedKeys(clientId, account, 'musicPlaylist', [`macha.musicPlaylist.v1.${clientId}`]);
 }
 
 export class MusicPlaylistStore {
   private readonly key: string;
   private readonly legacyKeys: readonly string[];
 
-  constructor(clientId: string, private readonly storage: StorageLike = machaHost().storage) {
-    this.key = musicPlaylistKey(clientId);
-    this.legacyKeys = legacyMusicPlaylistKeys(clientId);
+  /** `account` is the session's `username`, undefined for none; see `machaAccountKey`. */
+  constructor(clientId: string, account: string | undefined, private readonly storage: StorageLike = machaHost().storage) {
+    this.key = musicPlaylistKey(clientId, account);
+    this.legacyKeys = legacyMusicPlaylistKeys(clientId, account);
   }
 
   load(): MusicPlaylistEntry[] {

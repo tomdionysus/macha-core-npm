@@ -2,11 +2,11 @@ import { machaCoreKey } from '../runtime/storageKeys.js';
 import { readAdopted } from '../state/storage.js';
 import { machaHost } from '../runtime/host.js';
 import type { StorageLike } from '../state/storage.js';
-import { isSessionRefusal, mintSessionAnyNode, revokeSessionAnyNode, SessionAuthError, tokenVerdictAnyNode, validateSessionAnyNode, type Session, type SessionCredentials, type TokenVerdict } from './SessionAuth.js';
+import { isSessionRefusal, mintSessionAnyNode, renewSessionAnyNode, revokeSessionAnyNode, SessionAuthError, tokenVerdictAnyNode, validateSessionAnyNode, type Session, type SessionCredentials, type TokenVerdict } from './SessionAuth.js';
 import { createClientLogger } from '../diagnostics/ClientLog.js';
 import type { CurrentSession, UserRole } from './UsersApi.js';
 import { mergeRequestHeaders } from './httpCompat.js';
-import { MachaConnectionError, reportClusterReachable, reportClusterUnreachable } from './serverConnection.js';
+import { MachaConnectionError, reportClusterReachable, reportClusterUnreachable, serverUnreachable } from './serverConnection.js';
 import type { EndpointRegistry } from '../cluster/EndpointRegistry.js';
 
 /**
@@ -61,6 +61,12 @@ const RETRY_AFTER_MINT_FAILURE_MS = 10_000;
  * does not distinguish an expiry from a revoke from a `credential_generation`
  * bump.
  *
+ * **From server 0.98.0 this is the fallback, not the plan.** A session in use
+ * is renewed (`scheduleRenewal`, `PATCH /api/v1/session`) and keeps its
+ * token until sign-out, a revoke or its maximum lifetime; this margin applies
+ * only where no node offers renewal, or once a session can no longer be
+ * extended. What follows describes that case.
+ *
  * So a signed-in viewer is signed out 30 days after minting **even under daily
  * use**, knowingly short of "permanent until logout". The honest remedy is not
  * to explain it afterwards but to pre-empt it: the expiry is knowable in
@@ -76,6 +82,14 @@ const REFRESH_SAFETY_MARGIN_MS = 30_000;
  * this, rather than scheduled as one timer for the full remaining duration.
  */
 const MAX_TIMER_DELAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * The longest between renewals of a session in use (server 0.98.0), as the
+ * server suggested: about daily. Half the session's window when that is
+ * shorter, so a short configured window is still renewed in time.
+ */
+const RENEWAL_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** How soon to try a renewal again after one no node answered. */
+const RENEWAL_RETRY_MS = 5 * 60 * 1000;
 
 /** The node a request went to, for a log: the origin and nothing after it. */
 function requestOrigin(url: string): string {
@@ -256,6 +270,29 @@ export class SessionNotStartedError extends MachaConnectionError {
   }
 }
 
+/**
+ * `fetch()` was called while there is no session because the cluster refused
+ * one: a node answered the mint and said no (`anonymous_disabled` on a cluster
+ * that requires an account, say). Nothing was sent, since a request with no
+ * token can only be answered 401.
+ *
+ * **Not a `MachaConnectionError`**: a node was reached and stated a policy,
+ * so an offline fallback is the wrong answer. The host shows sign-in;
+ * `failure` is what the node said (`SessionManager.lastMintFailure`).
+ * `signIn` or a fresh `start()` is what ends it: core does not ask again on a
+ * timer, because the answer would be the same (Tom, 2026-12-01).
+ */
+export class SessionRefusedError extends Error {
+  readonly status?: number;
+  readonly code?: string;
+  constructor(public readonly failure: SessionMintFailure) {
+    super(`The Macha cluster refused a session: ${failure.message}`);
+    this.name = 'SessionRefusedError';
+    if (failure.status !== undefined) this.status = failure.status;
+    if (failure.code !== undefined) this.code = failure.code;
+  }
+}
+
 export class SessionManager implements AuthenticatedFetch {
   private token: string | undefined;
   private ready = false;
@@ -305,6 +342,8 @@ export class SessionManager implements AuthenticatedFetch {
   private mintFailure?: SessionMintFailure;
   private sessionRoles?: UserRole[];
   private sessionUsername?: string;
+  /** No node offered renewal (before server 0.98.0); asked again on the next `start()`. */
+  private renewalUnavailable = false;
   /** Whether a session has ever been adopted, so the first is an arrival rather than a change. */
   private adopted = false;
   private identityChange?: SessionIdentityChange;
@@ -331,6 +370,25 @@ export class SessionManager implements AuthenticatedFetch {
    */
   get roles(): UserRole[] | undefined {
     return this.sessionRoles;
+  }
+
+  /**
+   * The account the current session belongs to, as the server named it, for
+   * the per-account stores (`ContinueWatchingStore` and the rest; see
+   * `machaAccountKey`). `undefined` is no account, or not yet known: read it
+   * with `isReady`, and build the stores once that is true, so they are not
+   * built for no account and rebuilt a moment later. Every change is
+   * published through `subscribe()`; `signOut` clears it.
+   *
+   * It names the account until another is adopted or the viewer signs out,
+   * not only while a token is held: a re-mint after a 401 drops the token for
+   * a moment, and stores rebuilt on every such moment would flash empty.
+   *
+   * A node too old to state `username` leaves it `undefined`, which keys the
+   * stores as no account rather than inventing one.
+   */
+  get username(): string | undefined {
+    return this.sessionUsername;
   }
 
   /**
@@ -401,6 +459,7 @@ export class SessionManager implements AuthenticatedFetch {
     this.ready = false;
     this.registry = registry;
     this.started = true;
+    this.renewalUnavailable = false;
     void this.bootstrap();
   }
 
@@ -427,7 +486,7 @@ export class SessionManager implements AuthenticatedFetch {
     // "the manager was never started" from "no node could be reached", or an
     // app bug sends a viewer to check a server that is up.
     if (!this.registry) throw new SessionNotStartedError(this.started ? 'stopped' : 'not-started');
-    const session = await mintSessionAnyNode(this.registry, credentials);
+    const session: Session = { ...await mintSessionAnyNode(this.registry, credentials), issuedAtMs: Date.now() };
     this.cacheSession(session);
     this.adopt(session, this.generation);
     // Deliberate, so not a change to report: the viewer just asked for this
@@ -571,8 +630,14 @@ export class SessionManager implements AuthenticatedFetch {
    *   the time it arrives (a slow request overlapping someone else's re-mint)
    *   must not mint again (that would clobber the good new session), so it
    *   just retries with the current one.
-   * - If re-minting fails there is nothing better to retry with: the
-   *   original 401 is returned, and the failure-retry timer owns recovery.
+   * - **It never sends a request with no token** (Tom, 2026-12-01). After the
+   *   cluster refused a session it throws {@link SessionRefusedError}, and
+   *   core does not ask again until `signIn` or a fresh `start()`. When
+   *   nothing answered, it asks once more now; if that fails too it throws
+   *   the unreachable `MachaConnectionError`, and the 10 s retry continues.
+   * - If a re-mint after a 401 is refused, it throws `SessionRefusedError`;
+   *   if nothing answered, the original 401 is returned and the retry timer
+   *   owns recovery.
    *
    * **This doc used to be attached to `authorization()`**, one method up,
    * promising a wait that the code did not perform. A client read the promise,
@@ -581,6 +646,18 @@ export class SessionManager implements AuthenticatedFetch {
   async fetch(url: string, init: RequestInit = {}): Promise<Response> {
     if (!this.registry) throw new SessionNotStartedError(this.started ? 'stopped' : 'not-started');
     if (this.token === undefined && this.inFlight) await this.inFlight;
+    // Never send a request with no token: it can only be answered 401, and a
+    // bare 401 reads as the server rejecting the request rather than as "you
+    // are not signed in" (Tom, 2026-12-01). A refusal is final until the
+    // person signs in; with nothing answering, ask once now, coalesced with
+    // any mint in flight, rather than leave the request to the 10 s retry.
+    if (this.token === undefined) {
+      if (this.mintFailure?.reason !== 'refused') await this.mint();
+      if (this.token === undefined) {
+        if (this.mintFailure?.reason === 'refused') throw new SessionRefusedError(this.mintFailure);
+        throw serverUnreachable();
+      }
+    }
     const sent = this.token;
     const response = await this.send(url, init, sent);
     if (response.status !== 401 || sent === undefined) return response;
@@ -607,6 +684,7 @@ export class SessionManager implements AuthenticatedFetch {
     if (rejectedIsCurrent) this.token = undefined;
     await (rejectedIsCurrent ? this.mint() : this.inFlight ?? Promise.resolve());
     const current = this.token;
+    if (current === undefined && this.mintFailure?.reason === 'refused') throw new SessionRefusedError(this.mintFailure);
     if (current === undefined || current === sent) return response;
     return this.send(url, init, current);
   }
@@ -663,6 +741,8 @@ export class SessionManager implements AuthenticatedFetch {
         expiresAtMs: parsed.expiresAtMs,
         ...(typeof parsed.username === 'string' ? { username: parsed.username } : {}),
         ...(Array.isArray(parsed.roles) ? { roles: parsed.roles.filter((role): role is UserRole => typeof role === 'string') } : {}),
+        ...(typeof parsed.issuedAtMs === 'number' ? { issuedAtMs: parsed.issuedAtMs } : {}),
+        ...(typeof parsed.renewableUntilMs === 'number' ? { renewableUntilMs: parsed.renewableUntilMs } : {}),
       };
     } catch {
       return undefined;
@@ -714,7 +794,7 @@ export class SessionManager implements AuthenticatedFetch {
     this.ready = true;
     this.notify();
     reportClusterReachable();
-    this.scheduleRefresh(session.expiresAtMs, generation);
+    this.scheduleRenewal(session, generation);
   }
 
   /**
@@ -770,7 +850,7 @@ export class SessionManager implements AuthenticatedFetch {
 
   private async mintNow(registry: EndpointRegistry, generation: number): Promise<void> {
     try {
-      const session = await mintSessionAnyNode(registry);
+      const session: Session = { ...await mintSessionAnyNode(registry), issuedAtMs: Date.now() };
       this.cacheSession(session);
       this.adopt(session, generation);
     } catch (error) {
@@ -788,7 +868,12 @@ export class SessionManager implements AuthenticatedFetch {
       // to check a server that is up and working exactly as configured.
       // `isGatewayConnectionFailure`, one file over, draws this distinction
       // for every other request in the package.
-      if (this.mintFailure.reason !== 'refused') reportClusterUnreachable();
+      //
+      // And only "we could not ask" is worth asking again on a timer. A
+      // refusal is the cluster's policy, and asking every 10 s changes nothing
+      // (Tom, 2026-12-01); `signIn` or a fresh `start()` ends it.
+      if (this.mintFailure.reason === 'refused') return;
+      reportClusterUnreachable();
       this.armTimer(() => { void this.mint(); }, RETRY_AFTER_MINT_FAILURE_MS);
     }
   }
@@ -803,6 +888,76 @@ export class SessionManager implements AuthenticatedFetch {
     this.inFlight = run;
     this.inFlightGeneration = generation;
     return run;
+  }
+
+  /**
+   * Renew the session while it is in use, so a signed-in viewer stays signed
+   * in on this device until they sign out or the session reaches its maximum
+   * lifetime (Tom, 2026-12-01; server 0.98.0's `PATCH /api/v1/session`).
+   *
+   * Due at the lesser of a day and half the window from when the current
+   * expiry was set, so a session in daily use is renewed about daily and never
+   * comes near its expiry; a session cached before renewal existed renews at
+   * once. Falls back to `scheduleRefresh` (re-mint before expiry, as before)
+   * when no node offers renewal, when the session can no longer be extended,
+   * or when its expiry is within the safety margin.
+   */
+  private scheduleRenewal(session: Session, generation: number): void {
+    if (this.abandoned(generation) || this.token !== session.token) return;
+    const now = Date.now();
+    const final = this.renewalUnavailable
+      || (session.renewableUntilMs !== undefined && session.expiresAtMs >= session.renewableUntilMs)
+      || session.expiresAtMs - now <= REFRESH_SAFETY_MARGIN_MS;
+    if (final) {
+      this.scheduleRefresh(session.expiresAtMs, generation);
+      return;
+    }
+    const dueAt = session.issuedAtMs === undefined
+      ? now
+      : session.issuedAtMs + Math.min(RENEWAL_INTERVAL_MS, (session.expiresAtMs - session.issuedAtMs) / 2);
+    const delayMs = dueAt - now;
+    if (delayMs <= 0) {
+      void this.renew(session, generation);
+      return;
+    }
+    this.armTimer(() => this.scheduleRenewal(session, generation), Math.min(delayMs, MAX_TIMER_DELAY_MS));
+  }
+
+  private async renew(session: Session, generation: number): Promise<void> {
+    const registry = this.registry;
+    if (!registry) return;
+    try {
+      const renewal = await renewSessionAnyNode(registry, session.token);
+      if (this.abandoned(generation) || this.token !== session.token) return;
+      if (!renewal) {
+        this.renewalUnavailable = true;
+        this.log.info('session-renewal-unavailable');
+        this.scheduleRefresh(session.expiresAtMs, generation);
+        return;
+      }
+      const renewed: Session = {
+        ...session,
+        expiresAtMs: renewal.expiresAtMs,
+        issuedAtMs: Date.now(),
+        ...(renewal.renewableUntilMs !== undefined ? { renewableUntilMs: renewal.renewableUntilMs } : {}),
+      };
+      this.cacheSession(renewed);
+      this.scheduleRenewal(renewed, generation);
+    } catch (error) {
+      if (this.abandoned(generation) || this.token !== session.token) return;
+      if (error instanceof SessionAuthError && error.status === 401) {
+        // One node refusing is not the cluster refusing, as in `fetch`.
+        const verdict = await this.verdictFor(session.token);
+        if (this.abandoned(generation) || this.token !== session.token) return;
+        if (verdict === 'refused') {
+          this.token = undefined;
+          void this.mint();
+          return;
+        }
+      }
+      this.log.warn('session-renewal-failed', { error });
+      this.armTimer(() => this.scheduleRenewal(session, generation), RENEWAL_RETRY_MS);
+    }
   }
 
   private scheduleRefresh(expiresAtMs: number, generation: number): void {

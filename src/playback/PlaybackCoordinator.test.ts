@@ -4183,6 +4183,53 @@ describe('against a node that chooses nothing', () => {
     await coordinator.start().catch(() => undefined);
     expect(api.resolve).toHaveBeenCalledTimes(2);
   });
+
+  // Server 0.98.0 refuses a video copy it cannot segment, where it used to
+  // transcode silently (Tom, 2026-12-01). Core chooses the transcode.
+  const remuxUnavailable = () => Object.assign(new Error('remux unavailable'), {
+    status: 422, code: 'remux_unavailable', reason: 'unusable_keyframe_index',
+    scope: 'request', node_healthy: true, alternative_may_succeed: true,
+  });
+
+  it('transcodes the video when the node will not copy a file it cannot index, keeping the audio copy', async () => {
+    // The audio-first step down would still copy the video, and meet the
+    // same index again.
+    const { api, coordinator } = start({
+      resolve: async (_media, _caps, _position, preferences: PlaybackPreferencesUpdate) => {
+        if (preferences.video !== 'transcode') throw remuxUnavailable();
+        return session({ mode: 'transcode' });
+      },
+    });
+    await coordinator.start();
+    expect(api.resolve).toHaveBeenCalledTimes(2);
+    expect(api.resolve.mock.calls[0]?.[3]).toMatchObject({ mode: 'remux' });
+    expect(api.resolve.mock.calls[1]?.[3]).toMatchObject({ mode: 'transcode', video: 'transcode', audio: 'copy' });
+    expect(coordinator.getSnapshot().notice?.code).toBe('copy-refused');
+    expect(coordinator.getSnapshot().instruction?.reasons).toContain('executor-refused-copy');
+    expect(coordinator.getSnapshot().fatalError).toBeUndefined();
+  });
+
+  it('does not transcode over a remux the viewer chose when the node will not copy it', async () => {
+    const { api, coordinator } = start({ initialPreferences: { mode: 'remux' }, resolve: async () => { throw remuxUnavailable(); } });
+    await coordinator.start().catch(() => undefined);
+    expect(api.resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks a refused change again as a transcode when the node will not copy the video', async () => {
+    const updates: PlaybackUpdate[] = [];
+    const { api, coordinator } = start();
+    api.update.mockImplementation(async (_id: string, update: PlaybackUpdate) => {
+      updates.push(update);
+      if (update.preferences?.video !== 'transcode') throw remuxUnavailable();
+      return session({ sessionId: 's2', mode: 'transcode' });
+    });
+    await coordinator.start();
+    coordinator.update({ preferences: { audioStream: 1 } });
+    await vi.waitFor(() => expect(updates).toHaveLength(2));
+    expect(updates[1]?.preferences).toMatchObject({ mode: 'transcode', video: 'transcode', audio: 'copy' });
+    await vi.waitFor(() => expect(coordinator.getSnapshot().session?.sessionId).toBe('s2'));
+    expect(coordinator.getSnapshot().notice?.code).toBe('copy-refused');
+  });
 });
 
 describe('preparePlaybackPatch, for a host that PATCHes without the coordinator', () => {

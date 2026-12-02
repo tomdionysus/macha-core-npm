@@ -483,6 +483,23 @@ export function transcodeUndecodable(instruction: PlaybackInstruction): Playback
   };
 }
 
+/**
+ * The step down from a node that will not copy the video (`remux_unavailable`,
+ * server 0.98.0: the file's keyframe index is unusable). The video is
+ * converted and the audio left as it was: `degradeInstruction`'s audio-first
+ * step would still copy the video and be refused again for the same index.
+ * Undefined when the video was not being copied.
+ */
+export function transcodeVideoWithoutIndex(instruction: PlaybackInstruction): PlaybackInstruction | undefined {
+  if (instruction.video !== 'copy') return undefined;
+  return {
+    ...instruction,
+    mode: 'transcode',
+    video: 'transcode',
+    reasons: steppedDownReasons(instruction.reasons, 'executor-refused-copy'),
+  };
+}
+
 export function degradeInstruction(instruction: PlaybackInstruction): PlaybackInstruction | undefined {
   const reasons = steppedDownReasons(instruction.reasons, 'executor-refused-copy');
 

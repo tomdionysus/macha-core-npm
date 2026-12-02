@@ -42,6 +42,36 @@ describe('ClusterCatalogueApi', () => {
     expect(ready).toEqual({ 'http://a': true, 'http://b': true, 'http://c': false });
   });
 
+  it('asks the next node for segments when one predates the route, without charging it', async () => {
+    // A rolling upgrade (the Tizen set, 2026-12-02): a 0.96.2 node answered
+    // "endpoint not found" and hid the intro and credits a 0.97.0 node had.
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response({ error: { code: 'not_found', message: 'endpoint not found' } }, 404))
+      .mockResolvedValueOnce(response({ status: 'ok', media_id: 'macha:abc', segments: [
+        { kind: 'intro', start_ms: 1_000, end_ms: 61_000, source: 'chapter' },
+      ] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://old', 'http://new']));
+    const failures = vi.spyOn(registry, 'recordFailure');
+
+    await expect(new ClusterCatalogueApi(registry).segments('macha:abc')).resolves.toEqual([
+      { kind: 'intro', start_ms: 1_000, end_ms: 61_000, source: 'chapter' },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(failures).not.toHaveBeenCalled();
+  });
+
+  it("ends the segments search on a book's refusal, and answers a 404 when no node has the file", async () => {
+    const refused = vi.fn().mockResolvedValue(response({ error: { code: 'segments_not_applicable' } }, 422));
+    vi.stubGlobal('fetch', refused);
+    const two = () => new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    await expect(new ClusterCatalogueApi(two()).segments('macha:book')).rejects.toMatchObject({ status: 422, code: 'segments_not_applicable' });
+    expect(refused).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => response({ error: { code: 'not_found' } }, 404)));
+    await expect(new ClusterCatalogueApi(two()).segments('macha:gone')).rejects.toMatchObject({ status: 404 });
+  });
+
   it('retries a safe read on the next bootstrap endpoint and makes it sticky', async () => {
     const fetchMock = vi.fn()
       .mockRejectedValueOnce(new TypeError('node A unreachable'))

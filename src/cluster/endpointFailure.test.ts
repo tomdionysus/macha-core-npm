@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MachaPlaybackError } from '../playback/MachaPlaybackResolver.js';
 import { MachaApiError } from '../api/MachaCatalogueApi.js';
-import { endpointFailure, failureBlamesEndpoint, playbackFailureDetail, isAccountSessionLimit, isAccountTranscodeLimit, isPerTitleFailure, MachaClusterRouteError, playbackFailureCode, playbackFailureStatus, retryableEndpointFailure, unreachableEndpointFailure } from './endpointFailure.js';
+import { endpointFailure, failureBlamesEndpoint, playbackFailureDetail, isAccountSessionLimit, isAccountTranscodeLimit, isPerTitleFailure, isRemuxUnavailable, MachaClusterRouteError, playbackFailureCode, playbackFailureStatus, retryableEndpointFailure, unreachableEndpointFailure } from './endpointFailure.js';
 
 describe('per-title failure classification', () => {
   it('does not treat one title’s pipeline failure as node health evidence', () => {
@@ -168,6 +168,20 @@ describe('reading the machine code a host is meant to act on', () => {
     const wrapped = endpointFailure('node-a', 'http://a', capped);
     expect(isAccountTranscodeLimit(wrapped)).toBe(true);
     expect(isAccountSessionLimit(wrapped)).toBe(false);
+  });
+
+  it('neither walks nor charges a node that will not copy a file it cannot index (server 0.98.0)', () => {
+    // The keyframe index is the file's: another node meets the same one, and
+    // the node says itself it is healthy.
+    const refused = Object.assign(new Error('remux unavailable'), {
+      status: 422, code: 'remux_unavailable', reason: 'unusable_keyframe_index',
+      scope: 'request', node_healthy: true, alternative_may_succeed: true,
+    });
+    expect(retryableEndpointFailure(refused)).toBe(false);
+    expect(failureBlamesEndpoint(refused, { pinned: true })).toBe(false);
+    expect(failureBlamesEndpoint(refused)).toBe(false);
+    expect(isRemuxUnavailable(endpointFailure('node-a', 'http://a', refused))).toBe(true);
+    expect(isRemuxUnavailable(Object.assign(new Error('other'), { status: 422, code: 'segments_not_applicable' }))).toBe(false);
   });
 });
 

@@ -3,7 +3,7 @@ import { machaHost } from '../runtime/host.js';
 import { isPlayable } from './playbackQueue.js';
 import { savedRow, savedTitle, type SavedTitle } from './savedTitle.js';
 import { readAdoptedJson, readValidatedJson, type StorageLike } from './storage.js';
-import { machaClientKey } from '../runtime/storageKeys.js';
+import { machaAccountAdoptedKeys, machaAccountKey } from '../runtime/storageKeys.js';
 import { legacyMusicPlaylistKeys, musicPlaylistKey } from './musicPlaylist.js';
 
 export interface Playlist {
@@ -117,9 +117,14 @@ function validLegacy(value: unknown): value is LegacyEntry[] {
  */
 export class PlaylistStore {
   private readonly key: string;
-  /** The index's name before 2026-10-05; each row was this plus `.<id>`. */
-  private readonly legacyIndexKey: string;
+  /**
+   * The index's older names, newest first, for a named account only: the
+   * device-wide one (to 2026-12-01), then the one before 2026-10-05. Each
+   * row was the index's name plus `.<id>`.
+   */
+  private readonly legacyIndexKeys: readonly string[];
   private readonly clientId: string;
+  private readonly account: string | undefined;
   private readonly listeners = new Set<() => void>();
   /**
    * The last read, held until something changes it.
@@ -133,10 +138,12 @@ export class PlaylistStore {
    */
   private cached: Playlist[] | undefined;
 
-  constructor(clientId: string, private readonly storage: StorageLike = machaHost().storage) {
-    this.key = machaClientKey(clientId, 'playlists');
-    this.legacyIndexKey = `macha.playlists.v1.${clientId}`;
+  /** `account` is the session's `username`, undefined for none; see `machaAccountKey`. */
+  constructor(clientId: string, account: string | undefined, private readonly storage: StorageLike = machaHost().storage) {
+    this.key = machaAccountKey(clientId, account, 'playlists');
+    this.legacyIndexKeys = machaAccountAdoptedKeys(clientId, account, 'playlists', [`macha.playlists.v1.${clientId}`]);
     this.clientId = clientId;
+    this.account = account;
   }
 
   /** Stable between mutations, as `useSyncExternalStore` requires. */
@@ -173,29 +180,32 @@ export class PlaylistStore {
   }
 
   /**
-   * Move the index and every row it lists from their names before
-   * 2026-10-05, when nothing is under the current ones yet. The rows go
-   * first and the index last, as `store` writes them, so an interrupted move
-   * leaves the old index in place to move again.
+   * Move the index and every row it lists from the newest older name that
+   * holds one, when nothing is under the current ones yet. The rows go first
+   * and the index last, as `store` writes them, so an interrupted move leaves
+   * the old index in place to move again.
    */
   private adoptLegacyKeys(): void {
     if (this.storage.getItem(this.key) !== null) return;
-    const raw = this.storage.getItem(this.legacyIndexKey);
-    if (raw === null) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      parsed = undefined;
+    for (const legacyIndexKey of this.legacyIndexKeys) {
+      const raw = this.storage.getItem(legacyIndexKey);
+      if (raw === null) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = undefined;
+      }
+      const ids = validIndex(parsed) ? parsed.playlists.map((header) => header.id) : [];
+      for (const id of ids) {
+        const row = this.storage.getItem(`${legacyIndexKey}.${id}`);
+        if (row !== null) this.storage.setItem(this.itemsKey(id), row);
+      }
+      this.storage.setItem(this.key, raw);
+      this.storage.removeItem(legacyIndexKey);
+      for (const id of ids) this.storage.removeItem(`${legacyIndexKey}.${id}`);
+      return;
     }
-    const ids = validIndex(parsed) ? parsed.playlists.map((header) => header.id) : [];
-    for (const id of ids) {
-      const row = this.storage.getItem(`${this.legacyIndexKey}.${id}`);
-      if (row !== null) this.storage.setItem(this.itemsKey(id), row);
-    }
-    this.storage.setItem(this.key, raw);
-    this.storage.removeItem(this.legacyIndexKey);
-    for (const id of ids) this.storage.removeItem(`${this.legacyIndexKey}.${id}`);
   }
 
   /**
@@ -250,7 +260,7 @@ export class PlaylistStore {
    * name: a host shows its own placeholder, and the viewer can rename it.
    */
   private adoptLegacy(): Playlist[] {
-    const legacy = readAdoptedJson(this.storage, musicPlaylistKey(this.clientId), legacyMusicPlaylistKeys(this.clientId), validLegacy);
+    const legacy = readAdoptedJson(this.storage, musicPlaylistKey(this.clientId, this.account), legacyMusicPlaylistKeys(this.clientId, this.account), validLegacy);
     if (!legacy || legacy.length === 0) return [];
     const now = Date.now();
     const adopted: Playlist = {

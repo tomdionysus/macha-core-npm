@@ -47,6 +47,14 @@ export interface Session {
    * direction that hides working features behind a lock.
    */
   roles?: UserRole[];
+  /**
+   * When this client set the current expiry (wall clock, unix ms): at the
+   * mint, or at the last renewal. What the renewal schedule counts from;
+   * absent on a session cached before renewal existed, which renews at once.
+   */
+  issuedAtMs?: number;
+  /** The latest a renewal can extend this session to (server 0.98.0). */
+  renewableUntilMs?: number;
 }
 
 export interface SessionCredentials {
@@ -142,12 +150,24 @@ export async function mintSession(baseUrl: string, credentials?: SessionCredenti
   const expiresAtMs = typeof record?.expires_unix_ms === 'number' ? record.expires_unix_ms : undefined;
   if (!token || expiresAtMs === undefined) throw new SessionAuthError('Server returned a malformed session response.');
   const username = typeof record?.username === 'string' ? record.username : undefined;
+  const renewableUntilMs = sessionInstant(record, 'renewable_until_unix_ms');
   return {
     token,
     expiresAtMs,
+    ...(renewableUntilMs !== undefined ? { renewableUntilMs } : {}),
     ...(username !== undefined ? { username } : {}),
     ...(sessionRoles(record) !== undefined ? { roles: sessionRoles(record)! } : {}),
   };
+}
+
+/**
+ * A session instant in unix ms: `expires_unix_ms` or, from server 0.98.0,
+ * `renewable_until_unix_ms`, on both the mint and the renewal (the server,
+ * 2026-12-01).
+ */
+function sessionInstant(record: Record<string, unknown> | undefined, name: 'expires_unix_ms' | 'renewable_until_unix_ms'): number | undefined {
+  const value = record?.[name];
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 /**
@@ -286,6 +306,70 @@ export async function revokeSessionAnyNode(registry: EndpointRegistry, token: st
       lastError = error;
     }
   }
+  throw lastError ?? new SessionAuthError('No Macha endpoint is configured.');
+}
+
+/** What a renewal answered (server 0.98.0). */
+export interface SessionRenewal {
+  /** The session's new expiry, unix ms. */
+  expiresAtMs: number;
+  /** The latest the session can be renewed to; once `expiresAtMs` reaches it, renewal no longer extends it. */
+  renewableUntilMs?: number;
+}
+
+/**
+ * `PATCH /api/v1/session`: renew the caller's session, keeping its token
+ * (server 0.98.0; Tom, 2026-12-01: a session lasts on its device until
+ * signed out or its maximum lifetime, and is renewed while in use).
+ *
+ * Resolves `undefined` when every node that answered lacks the route (404 or
+ * 405, a node before 0.98.0): no renewal is available, and the caller falls
+ * back to what it did before. A node in a mixed cluster without the route is
+ * walked past, since the next may have it. A 401 throws `SessionAuthError`
+ * with that status: the caller asks the cluster before dropping the token,
+ * because one node may not have learned the session yet. A node that does
+ * not answer is walked past and charged.
+ */
+export async function renewSessionAnyNode(registry: EndpointRegistry, token: string): Promise<SessionRenewal | undefined> {
+  let lastError: unknown;
+  let noRoute = false;
+  for (const { endpoint } of registry.candidates()) {
+    try {
+      const url = `${normalizeBaseUrl(endpoint.baseUrl)}/api/v1/session`;
+      const response = await fetchWithTimeout(
+        (target, init) => fetch(target, init),
+        url,
+        { method: 'PATCH', headers: mergeRequestHeaders(undefined, { Accept: 'application/json', Authorization: `Bearer ${token}` }) },
+        DEFAULT_REQUEST_TIMEOUT_MS,
+      );
+      const { body, wasJson } = await readResponseBody(response);
+      if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
+      registry.recordSuccess(endpoint.id);
+      if (response.status === 404 || response.status === 405) {
+        noRoute = true;
+        continue;
+      }
+      if (response.ok) {
+        const record = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+        const expiresAtMs = sessionInstant(record, 'expires_unix_ms');
+        if (expiresAtMs === undefined) {
+          lastError = new SessionAuthError('A renewal answered with no expiry.', 502, 'invalid_response');
+          continue;
+        }
+        const until = sessionInstant(record, 'renewable_until_unix_ms');
+        return { expiresAtMs, ...(until !== undefined ? { renewableUntilMs: until } : {}) };
+      }
+      const { message, code, detail } = parseErrorEnvelope(body, `HTTP ${response.status}`);
+      const refusal = new SessionAuthError(`Could not renew the session: ${message}`, response.status, code, detail);
+      if (response.status === 401) throw refusal;
+      lastError = refusal;
+    } catch (error) {
+      if (error instanceof SessionAuthError && error.status === 401) throw error;
+      registry.recordFailure(endpoint.id);
+      lastError = error;
+    }
+  }
+  if (lastError === undefined && noRoute) return undefined;
   throw lastError ?? new SessionAuthError('No Macha endpoint is configured.');
 }
 

@@ -16,8 +16,8 @@ const unavailable = (id: string, kind: MediaSummary['kind'] = 'movie'): MediaSum
 describe('stores keep no availability', () => {
   it('Continue Watching', () => {
     const storage = memoryStorage();
-    new ContinueWatchingStore('c', storage).update({ itemId: 'm', positionMs: 60_000, durationMs: 600_000, updatedAt: 1, media: unavailable('m') });
-    const [entry] = new ContinueWatchingStore('c', storage).list();
+    new ContinueWatchingStore('c', 'viewer', storage).update({ itemId: 'm', positionMs: 60_000, durationMs: 600_000, updatedAt: 1, media: unavailable('m') });
+    const [entry] = new ContinueWatchingStore('c', 'viewer', storage).list();
     expect(entry.media?.id).toBe('m');
     expect(entry.media).not.toHaveProperty('availability');
     expect(entry.media).not.toHaveProperty('availabilityMembers');
@@ -25,21 +25,21 @@ describe('stores keep no availability', () => {
 
   it('the play queue, while the live queue keeps it', () => {
     const storage = memoryStorage();
-    const live = new PlaybackQueueStore('c', storage).replace([unavailable('a'), unavailable('b')]);
+    const live = new PlaybackQueueStore('c', 'viewer', storage).replace([unavailable('a'), unavailable('b')]);
     expect(live.items[0].availability).toBe('unavailable');
-    const stored = new PlaybackQueueStore('c', storage).load();
+    const stored = new PlaybackQueueStore('c', 'viewer', storage).load();
     expect(stored?.items.map((item) => item.id)).toEqual(['a', 'b']);
     expect(stored?.items.some((item) => 'availability' in item)).toBe(false);
   });
 
   it('playlists and the music playlist', () => {
     const storage = memoryStorage();
-    new PlaylistStore('c', storage).create('List', [unavailable('t', 'track')]);
-    const [playlist] = new PlaylistStore('c', storage).list();
+    new PlaylistStore('c', 'viewer', storage).create('List', [unavailable('t', 'track')]);
+    const [playlist] = new PlaylistStore('c', 'viewer', storage).list();
     expect(playlist.items[0]).not.toHaveProperty('availability');
 
-    new MusicPlaylistStore('c', storage).add([unavailable('u', 'track')]);
-    const [entry] = new MusicPlaylistStore('c', storage).load();
+    new MusicPlaylistStore('c', 'viewer', storage).add([unavailable('u', 'track')]);
+    const [entry] = new MusicPlaylistStore('c', 'viewer', storage).load();
     expect(entry.track).not.toHaveProperty('availability');
   });
 });

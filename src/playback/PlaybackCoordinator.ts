@@ -16,9 +16,10 @@ import type {
 } from './PlaybackResolver.js';
 import { technicalProfileFromSession } from './MediaTechnicalProfile.js';
 import type { PlaybackDecisionFacts, PlaybackMediaFacts } from '../api/PlaybackFactsApi.js';
-import { chooseAmongFiles, degradeInstruction, playableFiles, segmentContainer, streamsToName, withoutLanguages, transcodeUndecodable, type FileFacts, type PlaybackChoiceAssumption, type PlaybackDecisionReason, type PlaybackInstruction, type PlaybackPolicyOverrides, type SegmentContainer } from './choosePlaybackInstruction.js';
+import { chooseAmongFiles, degradeInstruction, playableFiles, segmentContainer, streamsToName, withoutLanguages, transcodeUndecodable, transcodeVideoWithoutIndex, type FileFacts, type PlaybackChoiceAssumption, type PlaybackDecisionReason, type PlaybackInstruction, type PlaybackPolicyOverrides, type SegmentContainer } from './choosePlaybackInstruction.js';
 import { machaHost } from '../runtime/host.js';
 import { abortError } from '../errors.js';
+import { isRemuxUnavailable } from '../cluster/endpointFailure.js';
 
 export interface PlaybackIntent {
   positionMs: number;
@@ -1741,7 +1742,12 @@ export class PlaybackCoordinator {
    */
   private degradedInstructionFor(error: unknown): PlaybackInstruction | undefined {
     const instruction = this.chosenInstruction;
-    if (this.viewerChoseMode || !instruction || !isExecutorRefusal(error)) return undefined;
+    if (this.viewerChoseMode || !instruction) return undefined;
+    // Server 0.98.0 refuses a video copy it cannot segment rather than
+    // transcoding in its place (Tom, 2026-12-01: the server does not change
+    // what a client asked for). Core chooses the transcode, uncharged.
+    if (isRemuxUnavailable(error)) return transcodeVideoWithoutIndex(instruction);
+    if (!isExecutorRefusal(error)) return undefined;
     return degradeInstruction(instruction);
   }
 
@@ -2799,6 +2805,16 @@ export class PlaybackCoordinator {
           update,
           error,
         });
+        // A PATCH the node will not copy the video for (a seek on the
+        // cached-plan path, or a change into a copy) is asked again once as a
+        // transcode, from the viewer's position, as a refused start is.
+        const stepped = !this.pendingMutation && isRemuxUnavailable(error) ? this.degradedInstructionFor(error) : undefined;
+        if (stepped) {
+          this.applyUpdate({ preferences: instructionPreferences(stepped) });
+          // After the update, which clears the notice when it queues a change.
+          this.applyDegradedInstruction(stepped, error);
+          continue;
+        }
         const refusal = refusalOf(error);
         // A refused mode change leaves the node serving what it served, so the
         // report goes back to describing that. From server 0.60.0 this is

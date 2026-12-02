@@ -20,28 +20,28 @@ const track = (id: string): MediaSummary => ({
 describe('MusicPlaylistStore', () => {
   it('persists duplicate tracks as distinct ordered entries', () => {
     const storage = new MemoryStorage();
-    const store = new MusicPlaylistStore('client', storage);
+    const store = new MusicPlaylistStore('client', 'viewer',storage);
     const entries = store.add([track('one'), track('one')]);
 
     expect(entries.map((entry) => entry.track.id)).toEqual(['one', 'one']);
     expect(entries[0]?.entryId).not.toBe(entries[1]?.entryId);
-    expect(new MusicPlaylistStore('client', storage).load()).toHaveLength(2);
+    expect(new MusicPlaylistStore('client', 'viewer',storage).load()).toHaveLength(2);
   });
 
   it('replaces the saved playlist when an album is loaded for Play all', () => {
     const storage = new MemoryStorage();
-    const store = new MusicPlaylistStore('client', storage);
+    const store = new MusicPlaylistStore('client', 'viewer',storage);
     store.add([track('old')]);
 
     const replaced = store.replace([track('one'), track('two')]);
 
     expect(replaced.map((entry) => entry.track.id)).toEqual(['one', 'two']);
-    expect(new MusicPlaylistStore('client', storage).load().map((entry) => entry.track.id)).toEqual(['one', 'two']);
+    expect(new MusicPlaylistStore('client', 'viewer',storage).load().map((entry) => entry.track.id)).toEqual(['one', 'two']);
   });
 
   it('moves and removes individual entries by stable entry id', () => {
     const storage = new MemoryStorage();
-    const store = new MusicPlaylistStore('client', storage);
+    const store = new MusicPlaylistStore('client', 'viewer',storage);
     const entries = store.add([track('one'), track('two'), track('three')]);
     const third = entries[2];
     if (!third) throw new Error('expected third playlist entry');
@@ -56,17 +56,17 @@ describe('MusicPlaylistStore', () => {
   it('discards malformed persisted data', () => {
     const storage = new MemoryStorage();
     storage.setItem('macha.musicPlaylist.v1.client', '[{"entryId":"bad","track":{"kind":"movie"}}]');
-    expect(new MusicPlaylistStore('client', storage).load()).toEqual([]);
+    expect(new MusicPlaylistStore('client', 'viewer',storage).load()).toEqual([]);
   });
 
   it('saves slim tracks, and refuses a row too large to read back', () => {
     const storage = new MemoryStorage();
-    const store = new MusicPlaylistStore('client', storage);
+    const store = new MusicPlaylistStore('client', 'viewer',storage);
     store.add([{ ...track('one'), synopsis: 'long' }]);
-    expect(new MusicPlaylistStore('client', storage).load()[0]?.track).not.toHaveProperty('synopsis');
+    expect(new MusicPlaylistStore('client', 'viewer',storage).load()[0]?.track).not.toHaveProperty('synopsis');
 
     const many = Array.from({ length: 20_000 }, (_, index) => track(`track-${index}-${'y'.repeat(40)}`));
     expect(() => store.add(many)).toThrow(MachaSavedRowLimitError);
-    expect(new MusicPlaylistStore('client', storage).load().map((entry) => entry.track.id)).toEqual(['one']);
+    expect(new MusicPlaylistStore('client', 'viewer',storage).load().map((entry) => entry.track.id)).toEqual(['one']);
   });
 });

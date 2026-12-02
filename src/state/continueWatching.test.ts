@@ -24,7 +24,7 @@ function progress(mediaId: string, positionMs: number, durationMs = 100_000, upd
 
 describe('ContinueWatchingStore', () => {
   it('keeps only the three most recent playable items', () => {
-    const store = new ContinueWatchingStore('client', new MemoryStorage());
+    const store = new ContinueWatchingStore('client', 'viewer',new MemoryStorage());
     store.update(progress('one', 31_000, 100_000, 1));
     store.update(progress('two', 32_000, 100_000, 2));
     store.update(progress('three', 33_000, 100_000, 3));
@@ -38,24 +38,24 @@ describe('ContinueWatchingStore', () => {
     // bad write broke a viewer's whole Continue Watching row until somebody
     // cleared their history. The rest of the history is still true.
     const storage = new MemoryStorage();
-    storage.setItem('macha.core.client.client.continueWatching', JSON.stringify([
+    storage.setItem('macha.core.client.client.account.viewer.continueWatching', JSON.stringify([
       null,
       progress('good', 50_000, 100_000, 2),
       { mediaId: 'half-written' },
     ]));
-    const store = new ContinueWatchingStore('client', storage);
+    const store = new ContinueWatchingStore('client', 'viewer',storage);
 
     expect(store.list().map((entry) => entry.itemId)).toEqual(['good']);
   });
 
   it('does not clutter continue watching with accidental starts', () => {
-    const store = new ContinueWatchingStore('client', new MemoryStorage());
+    const store = new ContinueWatchingStore('client', 'viewer',new MemoryStorage());
     store.update(progress('one', 10_000));
     expect(store.list()).toEqual([]);
   });
 
   it('explicitly removes only the requested item', () => {
-    const store = new ContinueWatchingStore('client', new MemoryStorage());
+    const store = new ContinueWatchingStore('client', 'viewer',new MemoryStorage());
     store.update(progress('one', 50_000, 100_000, 1));
     store.update(progress('two', 50_000, 100_000, 2));
     expect(store.clear('two').map((entry) => entry.itemId)).toEqual(['one']);
@@ -63,7 +63,7 @@ describe('ContinueWatchingStore', () => {
   });
 
   it('removes media once it is effectively finished', () => {
-    const store = new ContinueWatchingStore('client', new MemoryStorage());
+    const store = new ContinueWatchingStore('client', 'viewer',new MemoryStorage());
     store.update(progress('one', 50_000));
     store.update(progress('one', 95_000));
     expect(store.list()).toEqual([]);
@@ -76,21 +76,21 @@ describe('ContinueWatchingStore', () => {
 
   describe('the key rename', () => {
     const legacyKey = (clientId: string) => `macha-client-progress:${clientId}`;
-    const currentKey = (clientId: string) => `macha.core.client.${clientId}.continueWatching`;
+    const currentKey = (clientId: string) => `macha.core.client.${clientId}.account.viewer.continueWatching`;
     const entry = progress('m1', 40_000);
 
     it('keeps a viewer\'s place across the rename', () => {
       const storage = new MemoryStorage();
       storage.setItem(legacyKey('c1'), JSON.stringify([entry]));
 
-      expect(new ContinueWatchingStore('c1', storage).list()).toEqual([entry]);
+      expect(new ContinueWatchingStore('c1', 'viewer',storage).list()).toEqual([entry]);
     });
 
     it('copies the legacy entries onto the current key so the read happens once', () => {
       const storage = new MemoryStorage();
       storage.setItem(legacyKey('c1'), JSON.stringify([entry]));
 
-      new ContinueWatchingStore('c1', storage).list();
+      new ContinueWatchingStore('c1', 'viewer',storage).list();
 
       expect(JSON.parse(storage.getItem(currentKey('c1'))!)).toEqual([entry]);
     });
@@ -99,7 +99,7 @@ describe('ContinueWatchingStore', () => {
       const storage = new MemoryStorage();
       storage.setItem(legacyKey('c1'), JSON.stringify([entry]));
 
-      new ContinueWatchingStore('c1', storage).list();
+      new ContinueWatchingStore('c1', 'viewer',storage).list();
 
       expect(storage.getItem(legacyKey('c1'))).not.toBeNull();
     });
@@ -113,14 +113,14 @@ describe('ContinueWatchingStore', () => {
       storage.setItem(legacyKey('c1'), JSON.stringify([entry]));
       storage.setItem(currentKey('c1'), JSON.stringify([current]));
 
-      expect(new ContinueWatchingStore('c1', storage).list()).toEqual([current]);
+      expect(new ContinueWatchingStore('c1', 'viewer',storage).list()).toEqual([current]);
     });
 
     it('adopts nothing for a client id that has no history under either key', () => {
       const storage = new MemoryStorage();
       storage.setItem(legacyKey('someone-else'), JSON.stringify([entry]));
 
-      expect(new ContinueWatchingStore('c1', storage).list()).toEqual([]);
+      expect(new ContinueWatchingStore('c1', 'viewer',storage).list()).toEqual([]);
       expect(storage.getItem(currentKey('c1'))).toBeNull();
     });
 
@@ -128,24 +128,24 @@ describe('ContinueWatchingStore', () => {
       const storage = new MemoryStorage();
       storage.setItem(legacyKey('c1'), '{"not":"an array"}');
 
-      expect(new ContinueWatchingStore('c1', storage).list()).toEqual([]);
+      expect(new ContinueWatchingStore('c1', 'viewer',storage).list()).toEqual([]);
     });
   });
 
   describe('resuming, forgetting and building a record', () => {
     const legacyKey = (clientId: string) => `macha-client-progress:${clientId}`;
-    const currentKey = (clientId: string) => `macha.core.client.${clientId}.continueWatching`;
+    const currentKey = (clientId: string) => `macha.core.client.${clientId}.account.viewer.continueWatching`;
 
     it('answers where the viewer was', () => {
       const storage = new MemoryStorage();
-      const store = new ContinueWatchingStore('c1', storage);
+      const store = new ContinueWatchingStore('c1', 'viewer',storage);
       store.update(progress('m1', 40_000));
 
       expect(store.positionFor('m1')).toBe(40_000);
     });
 
     it('answers zero for an item never started', () => {
-      expect(new ContinueWatchingStore('c1', new MemoryStorage()).positionFor('m1')).toBe(0);
+      expect(new ContinueWatchingStore('c1', 'viewer',new MemoryStorage()).positionFor('m1')).toBe(0);
     });
 
     it('answers zero for a finished item rather than its stored position', () => {
@@ -155,7 +155,7 @@ describe('ContinueWatchingStore', () => {
       const storage = new MemoryStorage();
       storage.setItem(currentKey('c1'), JSON.stringify([progress('m1', 99_000, 100_000)]));
 
-      expect(new ContinueWatchingStore('c1', storage).positionFor('m1')).toBe(0);
+      expect(new ContinueWatchingStore('c1', 'viewer',storage).positionFor('m1')).toBe(0);
     });
 
     it('forgets everything, including the key the current one was adopted from', () => {
@@ -164,13 +164,13 @@ describe('ContinueWatchingStore', () => {
       // watches it come back.
       const storage = new MemoryStorage();
       storage.setItem(legacyKey('c1'), JSON.stringify([progress('m1', 40_000)]));
-      const store = new ContinueWatchingStore('c1', storage);
+      const store = new ContinueWatchingStore('c1', 'viewer',storage);
       store.list();
 
       store.clearAll();
 
       expect(store.list()).toEqual([]);
-      expect(new ContinueWatchingStore('c1', storage).list()).toEqual([]);
+      expect(new ContinueWatchingStore('c1', 'viewer',storage).list()).toEqual([]);
     });
 
     it('builds a record carrying the summary so the row has something to render', () => {
@@ -187,7 +187,7 @@ describe('safety for a reactive caller', () => {
   // A hook that subscribes and then reads memoises on the store, whose
   // identity never changes, so the Continue Watching row freezes at whatever
   // it first computed while the store goes on changing underneath.
-  const storeWith = () => new ContinueWatchingStore('reactive', new MemoryStorage());
+  const storeWith = () => new ContinueWatchingStore('reactive', 'viewer',new MemoryStorage());
 
   it('hands back the same reference until something changes', () => {
     const store = storeWith();
@@ -279,10 +279,10 @@ describe('resuming as if the viewer never left', () => {
 
   it('reads an entry stored under the old name as the title, and resumes it as a fresh start', () => {
     const storage = new MemoryStorage();
-    storage.setItem('macha.core.client.client.continueWatching', JSON.stringify([
+    storage.setItem('macha.core.client.client.account.viewer.continueWatching', JSON.stringify([
       { mediaId: 'tmdb:movie:1', positionMs: 60_000, durationMs: 100_000, updatedAt: 1 },
     ]));
-    const store = new ContinueWatchingStore('client', storage);
+    const store = new ContinueWatchingStore('client', 'viewer',storage);
     expect(store.positionFor('tmdb:movie:1')).toBe(60_000);
     const entry = store.entryFor('tmdb:movie:1')!;
     expect(entry.itemId).toBe('tmdb:movie:1');
