@@ -1,6 +1,6 @@
 # Active
 
-Open work for `@machafoundation/core`, rationalised 2026-11-29. Read [HANDOVER.md](HANDOVER.md) first. Finished work goes to [COMPLETED.md](COMPLETED.md). The full record before the 2026-10-04 rewrite, with every investigation and measurement, is [archive/ACTIVE-to-2026-10-04.md](archive/ACTIVE-to-2026-10-04.md). An entry marked *(archive)* is carried from it as last recorded: read its archive entry and check the code before building on it, because some may have been overtaken.
+Open work for `@machafoundation/core`, rationalised 2026-12-02. Read [HANDOVER.md](HANDOVER.md) first. Finished work goes to [COMPLETED.md](COMPLETED.md). The full record before the 2026-10-04 rewrite, with every investigation and measurement, is [archive/ACTIVE-to-2026-10-04.md](archive/ACTIVE-to-2026-10-04.md). An entry marked *(archive)* is carried from it as last recorded: read its archive entry and check the code before building on it, because some may have been overtaken.
 
 Each item says who it waits on. "Tom" means a decision, "core" means core builds it, and a client or the server means evidence or a contract has to come from there first.
 
@@ -8,16 +8,15 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 ## Where things stand
 
-- **Branch: `develop`.** `main` moves only by the release procedure, on Tom's word.
+- **Branch: `develop`**, pushed to `origin/develop` at `64ef28d` on Tom's word (2026-12-02); later commits touch only `TODO/`. `main` moves only by the release procedure, on Tom's word.
 - **Published: `0.24.0`** (2026-12-02): npm `latest`, `gitHead` `953d101` (`main`'s merge), tag `0.24.0` on `fd4293f`. Checked with `npm view --prefer-online` on 2026-12-02; the registry took a few minutes to show it after the publish's `202`. `develop` is fast-forwarded to `main`. Cut on Tom's word for the Android TV client's 0.11.0. Its contents are in [COMPLETED.md](COMPLETED.md) under *0.24.0*.
-- **Clients move to `^0.23.0`** from the registry, each on Tom's word in its own session. The Android TV client already uses `isAccountTranscodeLimit` (its `2061e41`, unpushed) against the link.
-- **`ByteUsage` is a hard cut** (Tom, 2026-11-29: make it nullable). It gains `available`, and its figures are `number | null`: the server has sent `available: false` with null figures since 2026-09-27 (`unavailable_bytes` in its `status_api.cpp`), for node `storage`, `cache` and `control_storage` and the cluster's `storage_known`, `storage_online`, `cache_known` and `cache_online`. The health monitor had recorded such a null as a node's available storage; it now records none.
+- **Clients move to `^0.24.0`** from the registry, each on Tom's word in its own session. 0.24.0 breaks every client twice (per-account stores, `SessionRefusedError`; see *With the clients*), and 0.23.0 broke the web and phone once (`ByteUsage`).
 - **Clients**, each on `develop` and linked to core (`file:../macha-ts`), except Tizen:
   - web (`../macha-client`) `main` 0.21.0; `develop` has dropped its Android WebView target, as the RN client is the Android TV client;
-  - Android TV (`../macha-client-rn-tv`) `main` 0.10.0;
+  - Android TV (`../macha-client-rn-tv`) `main` 0.10.0, cutting 0.11.0 on `^0.24.0` (it said so, 2026-12-02; not checked since);
   - phone (`../macha-client-rn`) `main` 0.14.1 on core 0.22.0;
-  - Samsung Tizen TV (`../macha-client-tizen-tv`) 0.1.0 on `^0.22.0` from npm, reoriginated on the Android TV client's screens for Chromium 47. New since the last handover.
-- **Server:** all three live nodes run 0.96.2 from the server's `port/dannan-dagda` branch, pushed and untagged; its `develop` and `main` stop at 0.94.2 (the server, 2026-11-29; the branch heads were read here, not the nodes). The server keeps what clients depend on in its `TODO/CLIENT-CONTRACTS.md`. The server session is currently named "macha-8b".
+  - Samsung Tizen TV (`../macha-client-tizen-tv`) 0.1.0, built on the Android TV client's screens for Chromium 47; on the link as of 2026-12-02.
+- **Server:** all three nodes run 0.97.1 (macha-19, 2026-12-02; not read from the nodes here). 0.98.0 is on no node and has no date: it carries session renewal, `remux_unavailable`, the repin to Dannan 0.13.0, configuration reading and an exact-start remux experiment, then the release gate. macha-19 will message with the node's name. The server keeps what clients depend on in its `TODO/CLIENT-CONTRACTS.md`. The server session is named "macha-19".
 
 ## Standing rulings (Tom)
 
@@ -63,17 +62,21 @@ Gated checks, each status checked before committing: `npm run typecheck`, `npm r
 
 ## Waiting on Tom
 
-- **Owned source on clear: settled by server 0.97.0.** Such a clear is refused `409 failed_files_present` with the failed files, and the client clears again with `source: keep` or `delete`. Core 0.23.0 carries it (`ClearOptions`, `clearFailedFiles`); each client builds the question. Whether a completed torrent job with failed files is swept unattended by `remove_after_ms` is still not traced.
+Nothing open.
+
+## Waiting on server 0.98.0
+
+Both built ahead of the server and released in 0.24.0. Check each against the first node to run 0.98.0.
+
+- **Session renewal** (`e3edfa9`, `7d569fb`, `318c3ac`). Tom, as relayed by Tizen 2026-12-01 (not confirmed with Tom here): "The session should refresh on one device, until logged out, or the max session trip happens (min monthly, think its configurable)." Before this, `scheduleRefresh` re-minted with no credentials, which a cluster refusing anonymous answers 403, so a signed-in viewer met sign-in after 30 days. The contract (macha-19): `PATCH /api/v1/session` keeps the token and answers `expires_unix_ms` and `renewable_until_unix_ms` (the mint answers both too); ttl 30 days, maximum lifetime 90 (configurable, at least 30). Core renews daily (or at half the window if shorter), stops at `renewable_until`, and falls back to the re-mint where no node has the route.
+- **`422 remux_unavailable`** (`268811e`). Tom, 2026-12-01: the server does not change what a client asked for. 0.98.0 removes the silent fallback to H.264 (`media_engine.cpp:2319-2329`, `allow_video_transcode_fallback`) and refuses create, PATCH and the cached-plan path with `422 remux_unavailable`, reason `unusable_keyframe_index`, scope `request`, `alternative_may_succeed: true` (server `TODO/ACTIVE.md`, `694cd87d`). Core: `isRemuxUnavailable` / `REMUX_UNAVAILABLE_CODE`; neither walks nor charges the node; on a start, a recovery or a refused PATCH it asks once more with the video transcoded and the audio as it was (`transcodeVideoWithoutIndex`), notice `copy-refused`, reason `executor-refused-copy`; never over a mode the viewer chose; standbys do not step down. Until 0.98.0, `performedMode` / `modeHonoured` stay the guard.
 
 ## Server changes not yet built or passed on
 
 - **0.95.3 and 0.95.4 to the clients.** Each Status node's `dannan_version`, `dagda_version` and `control_storage`, and the condition "N node's control storage is nearly full", which makes health `degraded`. Live since 2026-11-22, typed in core. Tom asked (to the server, 2026-11-21) that clients show the library versions beside `version`. All four clients show `node.version` (web `StatusScreen.tsx:308,312,707`, Android TV and Tizen `StatusScreen.tsx:65`, phone `app/status.tsx:112`). Tizen told 2026-11-29; the others not yet.
 - **The catalogue's common error envelope, held.** Every `/api/v1/catalogue` error, and the `404 not_found` for an unclaimed `/api/v1` path, moves to `{"status": code, "error": {"code", "message", "reason"?, ...}}`, with `kind`, `parent_id`, `parent_kind`, `reference_id` and `reference_kind` inside `error`. The server holds it until core and every client have been told. Core is ready: `parseErrorEnvelope` reads both shapes, a test pins it on the catalogue, and nothing in core or the clients reads those extra fields. The server was told core is ready on 2026-11-29; it releases the change once the clients are told and Tom says so.
 - **0.95.6:** `unmatched/{id}/matches?limit=0` answers no matches, and an indexer refusing with HTTP 200 shows in torrent search's `provider_errors`. Core sends no `limit=0` and does not wrap torrent search: nothing to do.
-- **Next server release, not live, on Tom's word** (server `TODO/CLIENT-CONTRACTS.md`, first entry):
-  - copied video with transcoded audio seeks like a remux: `seek_offset_ms` can be non-zero for `mode: transcode`, and `EXTINF`s follow the source's GOPs. Check core's attach and seek paths against `docs/streaming.md`, "Where a seek actually starts", before it ships;
-  - skip segments: `GET /api/v1/catalogue/media/{id}/segments` (`intro`, `recap`, `credits`, `preview`; source `chapter` now), `422 segments_not_applicable` for a book; `/profile` `schema_version` 4, which core already accepts (any numeric schema, pinned in `MachaCatalogueApi.test.ts`). Core has no segments call yet;
-  - `diagnostics.filesystem` gains `extent_lists_loaded` and `extent_lists_released`.
+- **0.97.x, now live:** copied video with transcoded audio seeks like a remux (`seek_offset_ms` can be non-zero for `mode: transcode`). Core's seek paths read the offset whatever the mode (`checkSeekInvariant` in `MachaPlaybackResolver.ts`, `generationLocalPosition` in `PlaybackCoordinator.ts`), but no such session has been watched against a live node. Skip segments are built (0.23.0 `bd2b04e`, 0.24.0 `d096fc4`, `fd3e8e3`); `schema_version` 4 is accepted. Core does not read `diagnostics.filesystem`, so `extent_lists_*` needs nothing.
 
 ## Raise with the server
 
@@ -85,19 +88,16 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 
 ## Core to build or settle
 
-- **Renew a session rather than re-mint it, once the server has a route.** Tom, as relayed by Tizen 2026-12-01 (not yet confirmed here): "The session should refresh on one device, until logged out, or the max session trip happens (min monthly, think its configurable)." Today `scheduleRefresh` re-mints with no credentials before expiry, which a cluster refusing anonymous answers 403, so a signed-in viewer meets sign-in 30 days after signing in however often they use it. **Built ahead of the server** (`e3edfa9`) to macha-19's 0.98.0 contract: `PATCH /api/v1/session` keeps the token and answers `expires_unix_ms` and `renewable_until_unix_ms` (the mint answers both too); ttl 30 days, maximum lifetime 90 (configurable, at least 30). Core renews daily (or at half the window if shorter), stops at `renewable_until`, and falls back to the old re-mint where no node has the route. Check against the server once 0.98.0 is built; macha-19 will confirm.
-
 - **Reading positions are local only**, until the server's per-user media state (`/api/v1/users/me/media/{id}`) lands. A stored `itemId` may name a book whose id changed on a rescan; `mediaId` stays good.
 - **A representation change lands the viewer where they clicked**, not where they are when the new generation arrives (11.5 s of negotiation meant an 11.4 s jump back). Arrival-point placement is the general fix. *(archive)*
 - **The replacement is built at the viewer's position, not the arrival point**, and `REPLACEMENT_LEAD_TIME_MS`'s docblock says the opposite. *(archive)*
 - **The 5.2 s stall at `source-activate`**: activation hands the player a new source and empties a buffer that still held about a minute. *(archive)*
 - **A node substitutes a remux for a transcode and says so in the payload**, and core never reads it. *(archive)*
-- **A remux the server cannot plan, from server 0.98.0.** Tom, 2026-12-01: the server does not change what a client asked for. 0.98.0 removes the silent fallback to H.264 (`media_engine.cpp:2319-2329`, `allow_video_transcode_fallback`) and refuses create, PATCH and the cached-plan path alike with `422 remux_unavailable`, reason `unusable_keyframe_index`, scope `request`, `alternative_may_succeed: true`. Core is to choose a transcode on that refusal, uncharged. Until 0.98.0 deploys, `performedMode` / `modeHonoured` stay the guard. **Built ahead of the server** (2026-12-02, to the contract in the server's `TODO/ACTIVE.md`, `694cd87d`): `isRemuxUnavailable` / `REMUX_UNAVAILABLE_CODE`; the refusal neither walks (a 422) nor charges the node. On a start, a recovery or a refused PATCH, core asks once more with the video transcoded and the audio as it was (`transcodeVideoWithoutIndex`), notice `copy-refused`, reason `executor-refused-copy`; never over a mode the viewer chose, where the refusal surfaces as before. Standbys do not step down. Check against the built server once macha-19 confirms 0.98.0.
 - **A 5 s preflight budget discards healthy standbys**: the web owns the budget, core the window. *(archive)*
 - **`look_ahead_ms` can describe a gate the running generation will not honour.** One narrow fix is core's; the rest is the server's. *(archive)*
 - **Where core's start-cost estimate comes from.** Asked of the server 2026-09-23. If the answer is nothing, remove the evidence store and `startCostEstimate`; start progress (0.69.0) may have answered it. *(archive)*
 - **Throughput:** the axis may rarely rank, because two samples are needed and the health cycle produces none; forgetting `recordTransferByUrl` is invisible, and core could say so in the abstention reason. *(archive)*
-- **Probe a standby before promoting it**: `engine_running` and `segments_ready` are absent when the engine was reclaimed. *(archive)* Server 0.97.0 restarts a reclaimed pipeline on a fragment request instead of answering 404, so a promotion onto one costs a cold start rather than a failure; recheck whether the probe still earns its request once 0.97.0 is live.
+- **Probe a standby before promoting it**: `engine_running` and `segments_ready` are absent when the engine was reclaimed. *(archive)* Server 0.97.0 restarts a reclaimed pipeline on a fragment request instead of answering 404, so a promotion onto one costs a cold start rather than a failure; 0.97.x is now live, so whether the probe still earns its request can be rechecked.
 - **The `Platform`/`Player` contract** has three gaps, with RN consumers waiting. *(archive)*
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **Artwork**: two residues and a documented gap. *(archive)*
@@ -107,12 +107,10 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 
 ## With the clients
 
-- **No request goes out without a token** (`58b769f`, on `develop`, unreleased; Tom, 2026-12-01). After the cluster refused a session, `SessionManager.fetch` throws `SessionRefusedError` (status, code, `failure`), not a connection error, and the mint is not retried until `signIn` or a fresh `start()`. With nothing answering it asks once more and then throws the unreachable `MachaConnectionError`. A client that read a 401 from a library call as "sign in" should branch on `SessionRefusedError` instead. Tizen told 2026-12-01, Android TV 2026-12-02; the web and phone not yet.
-
-- **The viewer's stores are per account** (`5be221e`, on `develop`, unreleased; Tom, 2026-12-01). `ContinueWatchingStore`, `ReadingPositionStore`, `PlaybackQueueStore`, `PlaylistStore` and `MusicPlaylistStore` take the session's `username` second (`SessionManager.username`, `8b0800f`, read with `isReady`), and a host builds new ones when the account changes. The device's existing data goes to the first named account to read it. Every client constructs these stores, so each must pass the account. Tizen told 2026-12-01, Android TV 2026-12-02 (with skip intro and credits, on Tom's word to it); the web and phone not yet.
+- **No request goes out without a token** (`58b769f`, breaking in 0.24.0; Tom, 2026-12-01). After the cluster refused a session, `SessionManager.fetch` throws `SessionRefusedError` (status, code, `failure`), not a connection error, and the mint is not retried until `signIn` or a fresh `start()`. With nothing answering it asks once more and then throws the unreachable `MachaConnectionError`. A client that read a 401 from a library call as "sign in" should branch on `SessionRefusedError` instead. Tizen told 2026-12-01, Android TV 2026-12-02; the web and phone not yet.
+- **The viewer's stores are per account** (`5be221e`, breaking in 0.24.0; Tom, 2026-12-01). `ContinueWatchingStore`, `ReadingPositionStore`, `PlaybackQueueStore`, `PlaylistStore` and `MusicPlaylistStore` take the session's `username` second (`SessionManager.username`, `8b0800f`, read with `isReady`), and a host builds new ones when the account changes. The device's existing data goes to the first named account to read it. Every client constructs these stores, so each must pass the account. Tizen told 2026-12-01, Android TV 2026-12-02 (with skip intro and credits, on Tom's word to it); the web and phone not yet.
 - **Skip intro and credits** (Tizen, on Tom's word, 2026-12-01). Core's `activeSegment` and `segmentSkip` (`d096fc4`) over `catalogue.segments(mediaId)`; a skip is `coordinator.seek`. `segments` walks past a node older than the route (`fd3e8e3`, 404 uncharged); confirmed on the Samsung set 2026-12-02 with dunfaire (0.96.2) preferred. If every client fetches segments the same way, carrying them on the coordinator snapshot is the next step.
-
-- **The `ByteUsage` cut breaks two compiles.** The web (`StatusScreen.tsx:314,363-364,724-725`) and the phone (`app/status.tsx:120`) pass the figures to `formatBytes`; each must handle null and not show it as zero. The Android TV and Tizen status screens do not read them. Neither session was running on 2026-11-29: tell each when one is.
+- **The `ByteUsage` cut breaks two compiles** (0.23.0, `41cbaab`; Tom, 2026-11-29: nullable, with `available`). The web (`StatusScreen.tsx:314,363-364,724-725`) and the phone (`app/status.tsx:120`) pass the figures to `formatBytes`; each must handle null and not show it as zero. The Android TV and Tizen status screens do not read them. Neither session was running on 2026-11-29 or 2026-12-02: tell each when one is.
 - **0.95.3 and 0.95.4 to the web, phone and Android TV** (Tizen told 2026-11-29): see *Server changes* above.
 - **Books on the phone.** No phone session was running when the contract was sent (2026-11-04); not confirmed told since.
 - **Unknown kinds on Android TV.** Not confirmed that it skips `book`, `author` and `series`.
@@ -120,6 +118,7 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 
 ## With the server, or watching
 
+- **A completed torrent job with failed files and `remove_after_ms`.** Whether it is swept unattended is not traced. The clear itself is settled (server 0.97.0, `409 failed_files_present`, core 0.23.0 `ClearOptions`, `clearFailedFiles`).
 - **AC-3 audio-copy remux stall.** The server's; `delay_moov` is disproved as the cause. *(archive)*
 - **A deleted direct-play session keeps streaming** (8 minutes on the TV set). The server's. *(archive)*
 - **The Android TV freeze: cause unconfirmed.** Bounded at 48 s by `superviseRecovery`, so the next one leaves a `client_recovery_deadline` line. *(archive)*
