@@ -6,7 +6,8 @@ Resumed by Tom on 2026-12-02 ("All agents: resume", relayed by the coordinator, 
 
 ## State
 
-- **Branch `develop`**, two commits past `origin/develop` (`fd4293f`): the fast-forward to `main`'s `0.24.0` merge (`953d101`) and `e29e0fc` recording the release, plus the commit that adds this file. Push only on Tom's "push".
+- **Branch `develop`**, pushed to `origin/develop` at `64ef28d` on Tom's word (2026-12-02). Push only on Tom's "push".
+- **Server:** macha-19 (2026-12-02): no node runs 0.98.0 and there is no date; all three nodes run 0.97.1. `remux_unavailable` is built and green on a build Pi, session renewal is building, and 0.98.0 also carries Dannan 0.13.0, configuration reading and an exact-start remux experiment before its release gate. macha-19 will message with the node's name.
 - **Published: `0.24.0`** (2026-12-02): npm `latest`, `gitHead` `953d101` (`main`'s merge), tag `0.24.0` on `fd4293f`, `main` pushed. Contents in [COMPLETED.md](COMPLETED.md) under *0.24.0*. The registry took a few minutes after the publish's `202` to show it; wait on `npm view`, do not assume a failure.
 - **The tree is clean.** Gate at `fd4293f`: tsc 0, lint:platform 0, 1526 tests in 85 files, build and dist:check clean.
 
@@ -32,7 +33,6 @@ Resumed by Tom on 2026-12-02 ("All agents: resume", relayed by the coordinator, 
 1. Check the inbox and `ListAgents`.
 2. When macha-19 says which node runs 0.98.0: check session renewal and `remux_unavailable` against it.
 3. Tell the web and phone clients about the per-account stores and `SessionRefusedError` (both breaking in 0.24.0) when each runs.
-4. Ask Tom to push `develop`.
 
 ## Habits that cost the most when skipped
 
