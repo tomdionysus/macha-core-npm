@@ -1,0 +1,254 @@
+# LLMS.yaml: a map of this project for people, AI agents and other software.
+#
+# It says what the project is and why it exists, how to integrate with it
+# directly or over a protocol, which standards it follows, what it publishes,
+# what it depends on, and which other projects it belongs with.
+#
+# It is an index, not the documentation. Follow the paths and URLs it gives
+# for the authoritative detail; paths are relative to this file. It describes
+# the project and instructs nobody: nothing here asks you to run or change
+# anything.
+#
+# No prior knowledge of the convention is needed to read it. The format is
+# defined at https://tomdionysus.github.io/LLMS.yaml/
+
+$schema: https://tomdionysus.github.io/LLMS.yaml/schema/v1.yaml
+
+project:
+  name: Macha core
+  description: >-
+    The TypeScript library every Macha client is built on, published as
+    @machafoundation/core. It holds everything a client does that is not
+    presentation: the server's API, sessions, choosing a node, deciding how
+    to play a title, and failover.
+  purpose: >-
+    Keep the logic the web, television and phone clients share in one place,
+    so they all behave the same against a cluster.
+  kind: library
+  status: beta
+  version: "0.24.0"
+  license: GPL-3.0-or-later
+  repository: https://github.com/tomdionysus/macha-core-npm
+  manifest: https://raw.githubusercontent.com/tomdionysus/macha-core-npm/HEAD/LLMS.yaml
+  checked_against: "0.24.0"
+  intent:
+    goals:
+      - Every client makes the same playback decision from the same facts.
+      - A client carries on when the node it uses fails, if another can serve it.
+      - The library runs in a browser, in React Native and in Node without change.
+    non_goals:
+      - Presentation, navigation and the words a viewer reads. Those are the host application's.
+      - Decoding or displaying media. The host supplies the player.
+    principles:
+      - The server states facts and does what it is told. The client chooses.
+      - No runtime dependencies, and no browser assumed.
+      - Errors carry codes and data. Their message text is for logs, not for viewers.
+    audience:
+      - Developers of a Macha client for a new platform.
+      - Developers of tools and tests that act as a client of a Macha cluster.
+  context:
+    environment:
+      - ES modules with type declarations. Node 20 or later where it runs under Node.
+    constraints:
+      - The host environment is installed before any service is constructed, as several singletons read it once.
+      - Storage is synchronous. A platform with asynchronous storage puts a memory copy in front of it.
+      - A session that is never closed counts against the account's limit on its node until the node ends it.
+
+stack:
+  name: The Tir stack
+  description: Self-hosted projects that share one network layer, one store and one set of conventions.
+  role: The client half of the Macha media server, without its presentation.
+  projects:
+    - name: Macha
+      description: The media server, which runs as a cluster of nodes. Every client talks to it.
+      relationship: builds-on
+      repository: https://github.com/tomdionysus/macha
+      manifest: https://raw.githubusercontent.com/tomdionysus/macha/HEAD/LLMS.yaml
+    - name: Macha client
+      description: The web client, in React.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/macha-client
+      manifest: https://raw.githubusercontent.com/tomdionysus/macha-client/HEAD/LLMS.yaml
+    - name: Macha client for Tizen
+      description: The client for Samsung televisions.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/macha-client-tizen-tv
+    - name: Macha client for phones
+      description: The React Native client for iOS and Android phones.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/macha-client-rn
+    - name: Macha client for Android TV
+      description: The React Native client for Android televisions.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/macha-client-rn-android-tv
+
+integration:
+  - kind: library
+    name: Build a client
+    description: >-
+      Install the package, give it the host environment and the nodes'
+      addresses, create the services, and implement a player for the platform.
+    use_when: You write a Macha client with a user interface, in TypeScript or JavaScript. This is the normal route.
+    interfaces: [Client library, Host interfaces]
+    entry_point: src/index.ts
+    documentation: [README.md, docs/choosing-playback.md, docs/writing-a-player.md]
+    requirements:
+      - A Macha cluster that the client can reach over HTTP.
+      - A player for the platform, which is the main cost of a new one.
+  - kind: library
+    name: Headless client
+    description: Use the services without a user interface, to sign in, read the catalogue and negotiate playback.
+    use_when: You write a tool or a check of a server, under Node.
+    interfaces: [Client library]
+    documentation: docs/headless-client.md
+    examples: docs/examples/headless.mjs
+  - kind: library
+    name: Resolver alone
+    description: Open and close playback sessions with ClusterPlaybackResolver, without the coordinator that normally drives it.
+    use_when: Your program has its own playback state machine. Rules the coordinator keeps become yours.
+    interfaces: [Client library]
+    documentation: docs/resolver-direct.md
+
+interfaces:
+  - name: Client library
+    kind: api
+    direction: provides
+    description: >-
+      The exports of @machafoundation/core: services for each part of the
+      server's API, the endpoint registry and health monitor, the session
+      manager, the playback runtime, and persisted client state. Releases
+      below 1.0 may change it.
+    specification:
+      - path: src/index.ts
+        authority: normative
+        description: The exported names and their types.
+      - path: README.md
+        authority: reference
+  - name: Host interfaces
+    kind: api
+    direction: provides
+    description: >-
+      What an application implements for the library: Platform, Player and
+      synchronous storage. The player has contracts its types do not show.
+    specification:
+      - path: docs/writing-a-player.md
+        authority: reference
+      - path: docs/async-storage.md
+        authority: reference
+  - name: Test player
+    kind: api
+    direction: provides
+    description: FakePlayer, from @machafoundation/core/testing, a player for tests and the place to start a new one.
+    specification:
+      path: src/testing/index.ts
+      authority: normative
+  - name: Macha HTTP API
+    kind: api
+    direction: consumes
+    provided_by:
+      project: Macha
+    role: client
+    description: >-
+      Catalogue, media, management, acquisition, accounts, status and playback
+      sessions, under /api/v1 on any node.
+    versions: [v1]
+    transports: [http]
+    authentication: A bearer token from a session the library opens and renews.
+    specification:
+      url: https://github.com/tomdionysus/macha/blob/HEAD/docs/api.md
+      authority: normative
+
+distribution:
+  packages:
+    - name: "@machafoundation/core"
+      manager: npm
+      registry: https://www.npmjs.com/package/@machafoundation/core
+      description: The built ES modules, their type declarations and the documents.
+
+dependencies:
+  - name: Macha
+    kind: project
+    relationship: requires
+    needed_for: [runtime]
+    url: https://github.com/tomdionysus/macha
+    manifest: https://raw.githubusercontent.com/tomdionysus/macha/HEAD/LLMS.yaml
+    description: The server. The package itself has no runtime dependencies.
+  - name: TypeScript
+    kind: tool
+    relationship: requires
+    needed_for: [build]
+    url: https://www.typescriptlang.org/
+  - name: Vitest
+    kind: tool
+    relationship: requires
+    needed_for: [test]
+    url: https://vitest.dev/
+
+components:
+  - name: API
+    description: The server's API families, HTTP compatibility, error decoding and the session lifecycle.
+    path: src/api/
+    interfaces: [Client library, Macha HTTP API]
+  - name: Cluster
+    description: The endpoint registry, the ranking of nodes by evidence, failure classes, and the health and discovery loop.
+    path: src/cluster/
+  - name: Playback
+    description: The choice of how to play, the resolver, the coordinator of transport and failover, and the watchdogs.
+    path: src/playback/
+  - name: State
+    description: Continue Watching, the play queue, playlists, reading positions and volume.
+    path: src/state/
+  - name: Runtime
+    description: The host environment, the connection state and the client configuration.
+    path: src/runtime/
+  - name: Platform
+    description: The interfaces a host implements.
+    path: src/platform/
+    interfaces: [Host interfaces]
+  - name: Testing
+    description: The player for tests.
+    path: src/testing/
+    interfaces: [Test player]
+
+documentation:
+  - title: Overview and getting started
+    path: README.md
+    kind: overview
+  - title: Documentation index
+    path: docs/README.md
+    kind: overview
+  - title: Choosing how to play something
+    path: docs/choosing-playback.md
+    kind: guide
+    description: The decision every client depends on, which this library makes.
+  - title: Writing a player
+    path: docs/writing-a-player.md
+    kind: guide
+    description: Bringing the library to a new platform.
+  - title: Driving the resolver directly
+    path: docs/resolver-direct.md
+    kind: guide
+  - title: A headless Macha client
+    path: docs/headless-client.md
+    kind: tutorial
+  - title: Async storage on a synchronous interface
+    path: docs/async-storage.md
+    kind: guide
+  - title: Principles and laws
+    path: docs/principles-and-laws.md
+    kind: architecture
+    description: The constraints on scheduling, priority and ownership, shared with the server.
+  - title: History
+    path: HISTORY.md
+    kind: changelog
+    description: Why the library has the shape it has.
+
+verification:
+  - title: Unit tests
+    path: src/
+    kind: tests
+    description: Beside the code they test, in files ending .test.ts. They run under Node with no DOM.
+  - title: Platform check
+    path: tsconfig.nodom.json
+    kind: tests
+    description: Compiles the library with no DOM library, against the few names listed in types/platform-neutral.d.ts.

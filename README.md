@@ -120,6 +120,12 @@ The last two cannot be decided here and are invisible when wrong. A session nobo
 
 The closing `DELETE` rides on `keepalive`, which is browser-only, so on a native host the exit path alone is best-effort. Reconciliation at start is what closes that gap rather than a better exit hook.
 
+## Project map
+
+[`LLMS.yaml`](LLMS.yaml) describes this project for people and for AI agents:
+what it is, how to integrate with it, the standards it follows and where the
+documentation is.
+
 ## Documentation
 
 | Guide | Read it when |
