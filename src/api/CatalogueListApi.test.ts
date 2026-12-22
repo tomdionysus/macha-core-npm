@@ -44,7 +44,7 @@ describe('sorted catalogue lists, one node', () => {
   it('asks for a kind in the server order, and answers the total and the next cursor', async () => {
     const asked = nodes({ a: () => response({
       items: [item('t1', { ancestors: [{ id: 'al', kind: 'album', title: 'Album', year: 1999 }], artwork: [{ role: 'cover', id: 'x', mime_type: 'image/jpeg', url: '/art/x' }] })],
-      total: 7, root: 'r', next_cursor: 'c1',
+      total: 7, offset: 3, root: 'r', next_cursor: 'c1',
     }) });
     const page = await new MachaCatalogueApi('http://a').page({ kind: 'track', sort: '-added', titlePrefix: 'ab', cursor: 'c0', limit: 20 });
 
@@ -52,20 +52,20 @@ describe('sorted catalogue lists, one node', () => {
     const sent: Record<string, string> = {};
     asked[0]!.searchParams.forEach((value, key) => { sent[key] = value; });
     expect(sent).toEqual({ type: 'track', sort: '-added', title_prefix: 'ab', cursor: 'c0', limit: '20' });
-    expect(page).toMatchObject({ total: 7, root: 'r', nextCursor: 'c1' });
+    expect(page).toMatchObject({ total: 7, offset: 3, root: 'r', nextCursor: 'c1' });
     expect(page.items[0]!.ancestors).toEqual([{ id: 'al', kind: 'album', title: 'Album', year: 1999 }]);
     expect(page.items[0]!.artwork[0]!.url).toBe('http://a/art/x');
   });
 
-  it('starts a title-sorted list at a title, and has no next cursor on the last page', async () => {
-    const asked = nodes({ a: () => response({ items: [], total: 0, root: 'r', next_cursor: null }) });
+  it('starts a title-sorted list at a title, and says where in the list that is', async () => {
+    const asked = nodes({ a: () => response({ items: [], total: 900, offset: 412, root: 'r', next_cursor: null }) });
     const page = await new MachaCatalogueApi('http://a').page({ kind: 'movie', sort: 'title', titleFrom: 'M', limit: 10 });
     expect(asked[0]!.searchParams.get('title_from')).toBe('M');
-    expect(page).toEqual({ items: [], total: 0, root: 'r' });
+    expect(page).toEqual({ items: [], total: 900, offset: 412, root: 'r' });
   });
 
   it('asks for a window by its position, the first one included', async () => {
-    const asked = nodes({ a: () => response({ items: [], total: 0, root: 'r', next_cursor: null }) });
+    const asked = nodes({ a: () => response({ items: [], total: 0, offset: 0, root: 'r', next_cursor: null }) });
     const api = new MachaCatalogueApi('http://a');
     await api.page({ kind: 'movie', sort: 'title', offset: 40_000, limit: 100 });
     await api.page({ kind: 'movie', sort: 'title', offset: 0, limit: 100 });
@@ -73,14 +73,17 @@ describe('sorted catalogue lists, one node', () => {
     expect(asked[0]!.searchParams.has('cursor')).toBe(false);
   });
 
-  it('reads an answer without a root as a node too old to page by position', async () => {
-    nodes({ a: () => response({ items: [item('t1')], total: 9, next_cursor: null }) });
+  it.each([
+    ['a root', { offset: 5 }],
+    ['its offset', { root: 'r' }],
+  ])('reads an answer without %s as a node too old to page by position', async (_name, body) => {
+    nodes({ a: () => response({ items: [item('t1')], total: 9, next_cursor: null, ...body }) });
     await expect(new MachaCatalogueApi('http://a').page({ kind: 'track', sort: 'title', offset: 5, limit: 1 }))
       .rejects.toMatchObject({ code: CATALOGUE_LISTS_UNSUPPORTED_CODE });
   });
 
   it('never asks for more than the server allows in a page', async () => {
-    const asked = nodes({ a: () => response({ items: [], total: 0, root: 'r', next_cursor: null }) });
+    const asked = nodes({ a: () => response({ items: [], total: 0, offset: 0, root: 'r', next_cursor: null }) });
     await new MachaCatalogueApi('http://a').page({ kind: 'movie', sort: 'title', limit: 5_000 });
     expect(asked[0]!.searchParams.get('limit')).toBe('1000');
   });
@@ -133,7 +136,7 @@ describe('sorted catalogue lists, one node', () => {
 
 describe('sorted catalogue lists, the cluster', () => {
   const query = { kind: 'movie', sort: 'title', limit: 5 } as const;
-  const good = () => response({ items: [item('m1')], total: 1, root: 'r', next_cursor: null });
+  const good = () => response({ items: [item('m1')], total: 1, offset: 0, root: 'r', next_cursor: null });
 
   it.each([
     ['too old to sort', () => response({ items: [item('m1')], next_cursor: null })],

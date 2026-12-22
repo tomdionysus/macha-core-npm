@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogueSort } from '../api/CatalogueListApi.js';
+import { WindowedList } from '../api/WindowedList.js';
 import { compareIndexedTitles } from '../titleIndex.js';
 import { FakeCatalogueLists } from './FakeCatalogueLists.js';
 
@@ -29,10 +30,34 @@ describe('FakeCatalogueLists', () => {
     const next = await lists.page({ ...query, cursor: first.nextCursor });
     const direct = await lists.page({ ...query, offset: 20 });
     expect(next).toEqual(direct);
+    expect(next.offset).toBe(20);
     expect(next.items).toHaveLength(5);
     expect(next.nextCursor).toBeUndefined();
-    await expect(lists.page({ ...query, offset: 25 })).resolves.toEqual({ items: [], total: 25, root: first.root });
+    await expect(lists.page({ ...query, offset: 25 })).resolves.toEqual({ items: [], total: 25, offset: 25, root: first.root });
     await expect(lists.page({ ...query, offset: 0, cursor: '0' })).rejects.toMatchObject({ status: 400, code: 'bad_query' });
+  });
+
+  it.each(['title', '-title'] as const)('says where a letter starts by %s, for a list read by position to jump there', async (sort) => {
+    const lists = new FakeCatalogueLists(500);
+    const all = (await lists.page({ kind: 'movie', sort, limit: 1000 })).items;
+    const { articles } = await lists.shards();
+    const reached = ({ title }: { title: string }) => (sort === 'title' ? 1 : -1) * compareIndexedTitles(title, 'M', articles) >= 0;
+    const jump = await lists.page({ kind: 'movie', sort, titleFrom: 'M', limit: 1 });
+    expect(jump).toMatchObject({ offset: all.findIndex(reached), total: 500 });
+
+    const list = new WindowedList((offset, limit, signal) => lists.page({ kind: 'movie', sort, offset, limit }, signal), { pageSize: 10 });
+    await list.window(jump.offset, 5);
+    expect(list.item(jump.offset)).toEqual(jump.items[0]);
+    expect(list.item(0)).toBeUndefined();
+
+    const exact = await lists.page({ kind: 'movie', sort, titleFrom: all[300]!.title, limit: 1 });
+    expect(exact).toMatchObject({ offset: 300, items: [{ id: all[300]!.id }] });
+  });
+
+  it('is past the end from a title after them all, and refuses one in another sort', async () => {
+    const lists = new FakeCatalogueLists(500);
+    await expect(lists.page({ kind: 'movie', sort: 'title', titleFrom: 'Zz', limit: 1 })).resolves.toMatchObject({ items: [], offset: 500, total: 500 });
+    await expect(lists.page({ kind: 'movie', sort: 'added', titleFrom: 'M', limit: 1 })).rejects.toMatchObject({ status: 400, code: 'bad_query' });
   });
 
   it('holds every title in one of 64 shards, and names a new root when it changes', async () => {

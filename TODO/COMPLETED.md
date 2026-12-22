@@ -10,6 +10,12 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ## On `develop`, not released
 
+### A page says where it starts (2026-12-22)
+
+- **`CataloguePage.offset`**, required: the position of the page's first item in the whole list, however it was asked for. Macha sends it on every page. It lets an A to Z strip jump inside a `WindowedList`. A page without it is a node too old.
+- `MachaMediaListApi.page` answers `MediaPage`, which is `CataloguePage` with media items. `FakeCatalogueLists` answers `titleFrom` in the title sorts.
+- 1642 tests in 92 files, typecheck, `lint:platform`. Seven tests seen red first; five guards broken, all caught, one only after its missing test was added. Fakes only.
+
 ### A windowed list for very large libraries (2026-12-22)
 
 Asked by the phone, relaying Tom on lists of tens of thousands of titles: they load asynchronously, never lock the screen, never jump, and can be left at any time.

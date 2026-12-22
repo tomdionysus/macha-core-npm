@@ -1,8 +1,12 @@
 import type { CatalogueKind } from './CatalogueApi.js';
-import type { CatalogueListApi, CataloguePageQuery } from './CatalogueListApi.js';
-import type { RootedPage } from './WindowedList.js';
+import type { CatalogueListApi, CataloguePage, CataloguePageQuery } from './CatalogueListApi.js';
 import type { LibraryHome, MediaSummary } from '../types.js';
 import { listedSummary } from './mediaMapping.js';
+
+/** `CataloguePage`, of the media model. */
+export interface MediaPage extends Omit<CataloguePage, 'items'> {
+  items: MediaSummary[];
+}
 
 /**
  * Sorted pages of the library as the media model, one request a page. Each
@@ -13,7 +17,7 @@ export class MachaMediaListApi {
   constructor(private readonly lists: CatalogueListApi) {}
 
   /** One page. Hand it to a `WindowedList`, by `offset`, or to a `PagedList`, by `cursor`. */
-  async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<RootedPage<MediaSummary>> {
+  async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<MediaPage> {
     const page = await this.lists.page(query, signal);
     return { ...page, items: page.items.map(listedSummary) };
   }
@@ -25,7 +29,7 @@ export class MachaMediaListApi {
 
   /** The `limit` newest films, shows and albums, newest first, for the home rails. */
   async newest(limit: number, signal?: AbortSignal): Promise<LibraryHome> {
-    const rail = async (kind: CatalogueKind) => (await this.page({ kind, sort: '-added', limit }, signal)).items as MediaSummary[];
+    const rail = async (kind: CatalogueKind) => (await this.page({ kind, sort: '-added', limit }, signal)).items;
     const [movies, shows, albums] = await Promise.all([rail('movie'), rail('show'), rail('album')]);
     return { movies, shows, albums };
   }

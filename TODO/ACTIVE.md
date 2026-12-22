@@ -16,7 +16,8 @@ Decisions, with reasons:
 - When the catalogue changes, `WindowedList` shows each page as it was until its replacement arrives, so nothing jumps or blanks. Two pages may briefly hold the same item, so a row is keyed by position.
 - Only a root not seen before makes held pages stale. Nodes a sync has not reached answer an older root for a while, and each swing between the two would read the window again. `refresh()` forgets the roots seen, for a catalogue put back as it was.
 - A window reads a page twice at most, so an import that changes the root with every answer cannot keep it reading.
-- A page with no `root` is a node too old: Macha sends it on every page, and without it a move cannot be noticed.
+- A page with no `root` or no `offset` is a node too old: Macha sends both on every page (2026-12-22), and without a root a move cannot be noticed.
+- An A to Z strip jumps in one `WindowedList`: read one item with `titleFrom`, then `window(page.offset, n)`. The offset holds for that page's `root`; if the catalogue moves in between, the jump may land a few rows off.
 - `artworkUrls` asks only for a size the node lists. A listed one exists and never changes; one not made yet is answered by another size, cached briefly. So core holds no copy of the server's six widths.
 - The original error is `MachaConnectionError.original`, not `cause`. The accessors walk `cause`, and a platform's `code` would read as the server's.
 - A bug in a transport still cools the node down: fetch reports a dead network as a `TypeError` too, so core cannot tell them apart. The log now shows the message.
@@ -128,7 +129,7 @@ Decided:
 
 Design (core's, built):
 - **Cluster:** the page and shard calls walk with `router.find`. A node with no `total`, a 404 for the route, or `404 stale_shard` is passed over uncharged; a typed error if no node can answer.
-- **Paged list:** a class handed its fetch function. It loads up to an index, holds `items`, `total` and whether it is complete, shares one load between concurrent callers, drops repeated ids, and restarts on `stale_cursor` a bounded number of times. Jumping to a letter is a new list with `title_from`, since a keyset cursor cannot jump by index.
+- **Paged list:** a class handed its fetch function. It loads up to an index, holds `items`, `total` and whether it is complete, shares one load between concurrent callers, drops repeated ids, and restarts on `stale_cursor` a bounded number of times. Jumping to a letter here is a new list with `title_from`; a `WindowedList` jumps by the page's `offset`.
 - **Media API** (`MachaMediaListApi`, handed a `CatalogueListApi`): mapped pages with names from `ancestors` and `references`; the home rails are three `sort=-added&limit=N` pages.
 - **Shard cache:** a class handed its source, in memory only. It fetches only changed ids, a bounded number at once, replaces a shard's items wholesale, and on `stale_shard` reads the list again, bounded. The filter ignores case and accents; the hits on screen are completed through `ids=`.
 

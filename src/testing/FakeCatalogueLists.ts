@@ -5,11 +5,13 @@ import {
 } from '../api/CatalogueListApi.js';
 import { MachaApiError } from '../api/MachaCatalogueApi.js';
 import { endIfAborted } from '../errors.js';
+import { compareIndexedTitles } from '../titleIndex.js';
 
 const WORDS = [
   'Alder', 'Basalt', 'Cinder', 'Dune', 'Ember', 'Fjord', 'Granite', 'Harbour', 'Island', 'Juniper', 'Kestrel', 'Lantern', 'Meadow',
   'Nettle', 'Orchard', 'Pebble', 'Quarry', 'River', 'Summit', 'Thicket', 'Umber', 'Valley', 'Willow', 'Xenon', 'Yarrow', 'Zephyr',
 ];
+const ARTICLES = ['the', "l'"];
 const FIRST_YEAR = 1950;
 const YEARS = 75;
 /** Prime, so a step of it visits every title once, in no order a title sort would give. */
@@ -45,13 +47,15 @@ export class FakeCatalogueLists implements CatalogueListApi {
   async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<CataloguePage> {
     endIfAborted(signal);
     if (query.offset !== undefined && query.cursor !== undefined) throw new MachaApiError('offset with cursor', 400, 'bad_query');
-    if (query.titlePrefix !== undefined || query.titleFrom !== undefined) throw new Error('FakeCatalogueLists has no title_prefix or title_from.');
+    if (query.titleFrom !== undefined && !query.sort.endsWith('title')) throw new MachaApiError('title_from needs a title sort', 400, 'bad_query');
+    if (query.titlePrefix !== undefined) throw new Error('FakeCatalogueLists has no title_prefix.');
     const total = query.kind === 'movie' ? this.count : 0;
-    const start = query.offset ?? Number(query.cursor ?? 0);
+    const from = query.titleFrom === undefined || total === 0 ? 0 : this.rankFrom(query.sort, query.titleFrom);
+    const start = query.offset ?? Number(query.cursor ?? from);
     const end = Math.min(total, start + Math.min(query.limit, MAX_CATALOGUE_PAGE));
     const items: CatalogueItem[] = [];
     for (let rank = start; rank < end; rank += 1) items.push(this.item(this.position(query.sort, rank)));
-    return { items, total, root: this.root(), ...(end < total ? { nextCursor: String(end) } : {}) };
+    return { items, total, offset: start, root: this.root(), ...(end < total ? { nextCursor: String(end) } : {}) };
   }
 
   async itemsById(ids: readonly string[], signal?: AbortSignal): Promise<CatalogueItem[]> {
@@ -67,7 +71,7 @@ export class FakeCatalogueLists implements CatalogueListApi {
     return {
       root: this.root(),
       shards: Array.from({ length: CATALOGUE_SHARD_COUNT }, (_, index) => ({ index, id: this.shardId(index) })),
-      articles: ['the', "l'"],
+      articles: ARTICLES,
     };
   }
 
@@ -109,6 +113,19 @@ export class FakeCatalogueLists implements CatalogueListApi {
         return first + (rank - (this.count - next));
       }
     }
+  }
+
+  /** Where a title sort first reaches `title`. */
+  private rankFrom(sort: CatalogueSort, title: string): number {
+    const direction = sort === '-title' ? -1 : 1;
+    let low = 0;
+    let high = this.count;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (direction * compareIndexedTitles(this.item(this.position(sort, middle)).title, title, ARTICLES) < 0) low = middle + 1;
+      else high = middle;
+    }
+    return low;
   }
 
   private item(position: number): CatalogueItem {

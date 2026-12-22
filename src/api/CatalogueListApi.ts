@@ -39,6 +39,12 @@ export interface CataloguePage {
   items: CatalogueItem[];
   /** How many items the whole list has. */
   total: number;
+  /**
+   * The position of the first item in the whole list, from 0, however the
+   * page was asked for. Read one from `titleFrom` to find where a
+   * `WindowedList` should jump.
+   */
+  offset: number;
   /** The state of the catalogue it was cut from, as `CatalogueShardList.root`. A node a sync has not reached answers an older one. */
   root: string;
   /** Absent on the last page. */
