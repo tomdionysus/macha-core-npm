@@ -18,6 +18,7 @@ import { abortError } from '../errors.js';
 import { DEFAULT_SEARCH_CATEGORIES, SEARCH_CATEGORIES } from '../searchCategories.js';
 import type { MediaSearchOptions } from './MediaApi.js';
 import { isSearchable, searchTerms } from '../searchTerms.js';
+import type { TitleArticles } from '../titleIndex.js';
 import { albumSummary, bookSummary, episodeSummary, mediaSummary, musicContext, searchHit, seasonSummary, trackSummary } from './mediaMapping.js';
 import { orderBooksByPublication, orderBooksInSeries } from './books.js';
 
@@ -111,9 +112,11 @@ export class MachaMediaApi implements MediaApi {
   private readonly log = createClientLogger('artwork.api');
   private readonly artworkHost: ArtworkHostPreference;
 
+  /** `articles` is asked at each use, since the server's list arrives after this is built. */
   constructor(
     private readonly catalogue: CatalogueApi,
     artworkHost: ArtworkHostPreference = new ArtworkHostPreference(),
+    private readonly articles: () => TitleArticles = () => undefined,
   ) {
     this.artworkHost = artworkHost;
   }
@@ -277,9 +280,9 @@ export class MachaMediaApi implements MediaApi {
       await this.loadAncestors(known, bookReferences(bookItems), signal);
       const books = bookItems.map((book) => bookSummary(book, known));
       if (item.kind === 'author') {
-        return { ...mediaSummary(item), kind: 'author', books: orderBooksByPublication(books) } as AuthorDetails;
+        return { ...mediaSummary(item), kind: 'author', books: orderBooksByPublication(books, this.articles()) } as AuthorDetails;
       }
-      return { ...mediaSummary(item), kind: 'series', books: orderBooksInSeries(books, item.id) } as BookSeriesDetails;
+      return { ...mediaSummary(item), kind: 'series', books: orderBooksInSeries(books, item.id, this.articles()) } as BookSeriesDetails;
     }
 
     return mediaSummary(item);
@@ -307,7 +310,8 @@ export class MachaMediaApi implements MediaApi {
     // Only the words a search keys on, and no request at all when too little
     // is left. Applied here as well as by the client, so a client that forgets
     // to ask `isSearchable` still gets Tom's rule.
-    if (!isSearchable(query)) return [];
+    const articles = this.articles();
+    if (!isSearchable(query, articles)) return [];
     const categories = options.categories ?? DEFAULT_SEARCH_CATEGORIES;
     const kinds = new Set(SEARCH_CATEGORIES.filter((category) => categories.includes(category.key)).flatMap((category) => category.kinds));
     // Nothing selected finds nothing, and asks nobody.
@@ -316,7 +320,7 @@ export class MachaMediaApi implements MediaApi {
     // so a page of one kind is a full page. The filter below stays as a
     // backstop for a node that ignores it, and runs before the ancestry, so
     // no parent is fetched for a hit that is then thrown away.
-    const found = await this.catalogue.search(searchTerms(query), SEARCH_PAGE_SIZE, signal, { kinds: [...kinds] });
+    const found = await this.catalogue.search(searchTerms(query, articles), SEARCH_PAGE_SIZE, signal, { kinds: [...kinds] });
     const hits = found.filter((item) => kinds.has(item.kind)).slice(0, SEARCH_PAGE_SIZE);
     const known = new Map(hits.map((item) => [item.id, item]));
     const withAncestry = hits.filter((item) => item.kind === 'episode' || item.kind === 'season' || item.kind === 'track' || item.kind === 'album');

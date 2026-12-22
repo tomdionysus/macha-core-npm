@@ -3,7 +3,7 @@ import {
   STALE_SHARD_CODE, type CatalogueListApi, type CatalogueShardItem, type CatalogueShardRef, type CatalogueSort,
 } from './CatalogueListApi.js';
 import { MachaApiError } from './MachaCatalogueApi.js';
-import { compareIndexedTitles } from '../titleIndex.js';
+import { compareIndexedTitles, type TitleArticles } from '../titleIndex.js';
 
 const MAX_SHARD_READS = 4;
 /** How many shard lists one refresh reads, when shards are superseded as it reads them. */
@@ -35,9 +35,9 @@ function isShardItem(value: unknown): value is CatalogueShardItem {
 }
 
 /** The server's rules: an unknown value last both ways, and ties by title, then id. */
-function comparison(sort: CatalogueSort): (a: CatalogueShardItem, b: CatalogueShardItem) => number {
+function comparison(sort: CatalogueSort, articles: TitleArticles): (a: CatalogueShardItem, b: CatalogueShardItem) => number {
   const direction = sort.startsWith('-') ? -1 : 1;
-  const byTitle = (a: CatalogueShardItem, b: CatalogueShardItem) => compareIndexedTitles(a.title, b.title) || (a.id < b.id ? -1 : 1);
+  const byTitle = (a: CatalogueShardItem, b: CatalogueShardItem) => compareIndexedTitles(a.title, b.title, articles) || (a.id < b.id ? -1 : 1);
   if (sort === 'title' || sort === '-title') return (a, b) => direction * byTitle(a, b);
   const value = (item: CatalogueShardItem) => (sort.endsWith('year') ? item.year : item.added_ns) ?? undefined;
   return (a, b) => {
@@ -64,7 +64,7 @@ interface HeldShard {
  */
 export class CatalogueShardCache {
   private readonly held = new Map<number, HeldShard>();
-  private words?: readonly string[];
+  private words: TitleArticles;
   private refreshing?: Promise<void>;
   private readonly listeners = new Set<ShardProgress>();
 
@@ -73,9 +73,16 @@ export class CatalogueShardCache {
     private readonly store?: CatalogueShardStore,
   ) {}
 
-  /** The leading words titles are ordered without; unknown before a refresh. */
-  get articles(): readonly string[] | undefined {
+  /** The leading words titles are ordered without; unknown until a refresh or `readArticles`. */
+  get articles(): TitleArticles {
     return this.words;
+  }
+
+  /** Read the articles alone, in one request, for a client that does not filter. */
+  async readArticles(): Promise<readonly string[]> {
+    const { articles } = await this.source.shards();
+    this.words = articles;
+    return articles;
   }
 
   /**
@@ -100,7 +107,7 @@ export class CatalogueShardCache {
     for (const { items } of this.held.values()) {
       for (const { item, title } of items) if (item.kind === kind && title.includes(wanted)) found.push(item);
     }
-    return found.sort(comparison(sort));
+    return found.sort(comparison(sort, this.words));
   }
 
   private async update(): Promise<void> {

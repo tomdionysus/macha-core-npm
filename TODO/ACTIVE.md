@@ -6,32 +6,31 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 ## Resume here (2026-12-22)
 
-**In progress:** the articles hard cut (*Sorted, paged catalogue lists*, below). The paged catalogue API is committed and pushed to `develop` as `5af4491` (2026-12-22, on Tom's word), not released.
+**In progress:** nothing in the code. The articles hard cut is done and pushed, not released; see `COMPLETED.md`.
 
-- **Calls:** `CatalogueListApi` (interface), implemented by `MachaCatalogueApi` and `ClusterCatalogueApi`.
-- **Paged list and media pages:** `PagedList`; `MachaMediaListApi` (`page`, `byId`, `newest`), in `MachaServices` as `mediaListApi`. The pure mapping moved out of `MachaMediaApi` into `mediaMapping.ts`.
-- **Shard cache and in-title filter:** `CatalogueShardCache` (`refresh`, `find`, `articles`), in `MachaServices` as `catalogueShards`.
-- Every test seen red first; 32 guards broken one by one, each caught, four of them only after a missing test was added. Gate, 2026-12-22: 1572 tests in 89 files, typecheck, `lint:platform`, build and `dist:check`. The four clients link to that `dist`; nothing they use was changed or removed.
+**Web, Android TV and Tizen have not been told of it.** Tom chose to push first and tell them later (2026-12-22). Web and Android TV are linked to `dist` and do not compile until they pass the list; Tizen has its own copy. Tell each when its session next runs. Their calls: web `AlphabetIndex.tsx`, `useAlphabetIndex.ts`, `BooksScreen`, `LibraryScreen`, `MusicScreen`, `SearchScreen`, `viewerText.ts`; Android TV and Tizen `useAlphabetIndex.ts`, `LibraryScreen`, `MusicScreen`, `SearchScreen`. The phone was sent the changes the same day.
 
-**The phone's additions**, done 2026-12-22, in the commit after `5af4491`:
-- `CatalogueShardCache.find(kind, text, sort)`: the six sorts of `page`, by title unless told. Titles are in core's order, not the server's ICU order; the phone accepts the difference.
-- `refresh(onProgress)`: shards left and shards in all, so a first read can be told from a small change.
-- `isCatalogueListsUnsupported(error)`; an old node's `404` on the shard routes now gives the same code as the other calls.
-- `CatalogueShardCache(source, store?)`: an optional `CatalogueShardStore` by shard id (`read`, `write`, `keep(ids)`). A failing or damaged store never fails a refresh. Reason: Android kills the app often, and each cold start would read 3.4 MB again. The filter still needs a node for the shard list; the phone does not need it offline.
-- Gate: 1580 tests in 89 files, typecheck, `lint:platform`, build and `dist:check`. Ten guards broken one by one, each caught, the tie-break only after its test data was fixed.
+The change, every list `readonly string[] | undefined` and last, required so a forgotten call does not compile:
+- `indexedTitle(title, articles)`, `alphabetIndexKey(title, articles)`, `compareIndexedTitles(a, b, articles)`, `sortMediaByIndexedTitle(items, articles)`, `availableAlphabetKeys(items, articles)`
+- `searchTerms(query, articles)`, `isSearchable(query, articles)`
+- `newestYearFirst(items, articles)`, `MediaSort.order(items, articles)`, `orderMedia(items, key, sorts, articles)` (`sorts` loses its default)
+- `orderBooksInSeries(books, seriesId, articles)`, `orderBooksByPublication(books, articles)`
+- `new MachaMediaApi(catalogue, artworkHost?, articles?: () => list)`; `createMachaServices` hands it `catalogueShards.articles`
+- `CatalogueShardCache.readArticles()`: the words alone, one request and no shard, for a client that does not filter. `find` uses the list held.
+- `IGNORED_TITLE_WORDS` is deleted.
 
 Next, in order:
-1. The articles hard cut, on its own, tests red first. It removes `IGNORED_TITLE_WORDS` and breaks all four clients' compile, so tell them before building `dist`.
+1. Tell those three clients as each starts.
 2. Artwork by size, once Macha has fixed the sizes.
 
-**Tested against fakes only.** No node serves the routes, so field names may still move. When one does (the server release after 0.97.3), run one contract test against it from the same cases as `CatalogueListApi.test.ts`. Macha announces the final shape to core and every client before that release.
-**Open questions:** none for Tom. Tom's word (2026-12-22) covers committing and pushing the phone's additions, and the articles cut once its tests pass and the four clients have been told. Anything after that, and any release, needs Tom's word.
+**Waiting on Macha:** the artwork sizes; whether an article may be elided ("l'") and whether accents fold when one is matched (asked 2026-12-22; core matches the first whole word, ignoring case only); and a node that serves the routes. When one does (the server release after 0.97.3), run one contract test against it from the cases in `CatalogueListApi.test.ts`. Until then field names may move.
+**Open questions:** none for Tom. Anything further, and any release, needs Tom's word.
 
 ---
 
 ## Where things stand
 
-- **Branch: `develop`**, pushed to `origin/develop` at `5af4491` on Tom's word (2026-12-22). `main` moves only by the release procedure, on Tom's word.
+- **Branch: `develop`**, pushed to `origin/develop` on Tom's word (2026-12-22). `main` moves only by the release procedure, on Tom's word.
 - **Published: `0.24.0`** (2026-12-02): npm `latest`, `gitHead` `953d101` (`main`'s merge), tag `0.24.0` on `fd4293f`. Checked with `npm view --prefer-online` on 2026-12-02; the registry took a few minutes to show it after the publish's `202`. `develop` is fast-forwarded to `main`. Cut on Tom's word for the Android TV client's 0.11.0. Its contents are in [COMPLETED.md](COMPLETED.md) under *0.24.0*.
 - **Clients move to `^0.24.0`** from the registry, each on Tom's word in its own session. 0.24.0 breaks every client twice (per-account stores, `SessionRefusedError`; see *With the clients*), and 0.23.0 broke the web and phone once (`ByteUsage`).
 - **Clients**, each on `develop` and linked to core (`file:../macha-ts`), except Tizen:
@@ -103,7 +102,7 @@ The contract:
 
 Decided:
 - **In-title filter** (Tom, via Macha, 2026-12-22): "anywhere in the title", run by core over its cached shards. The server has no contains filter.
-- **Articles** (Tom, asked here, 2026-12-22): the server's admin-set list replaces `IGNORED_TITLE_WORDS` everywhere: in-memory order, the A-Z key and the leading word dropped from a search. The fixed list is deleted; with no list read, or a server without one, no words are skipped.
+- **Articles** (Tom, asked here, 2026-12-22): the server's admin-set list replaces `IGNORED_TITLE_WORDS` everywhere: in-memory order, the A-Z key and the leading word dropped from a search. The fixed list is deleted; with no list read, or a server without one, no words are skipped. Offline, a client may save the last list it was given and pass that (core, 2026-12-22: the phone asked for a built-in default, which Tom's ruling excludes). Until a node sends a list, "The Matrix" files under T on every client that takes the cut.
 - **Additive first** (core, 2026-12-22): `movies()`, `home()` and the rest stay until a node serves the routes and the clients have switched, because the clients link to core's `dist` and no node serves the routes yet.
 - **Interfaces of their own** (core, 2026-12-22): `CatalogueListApi` and `MachaMediaListApi`, rather than more methods on `CatalogueApi` and `MediaApi`. The clients' typed fakes keep compiling, and a consumer depends only on what it uses.
 - **`stale_cursor` and `bad_cursor` pass to another node first, uncharged** (core, 2026-12-22): in a rolling upgrade another node may still accept the cursor. If none does, the most useful refusal is thrown, stale first.

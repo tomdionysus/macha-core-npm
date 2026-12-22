@@ -8,6 +8,19 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## On `develop`, not released
+
+### The server's articles replace the fixed list (2026-12-22)
+
+- **Breaking:** `IGNORED_TITLE_WORDS` is gone, and every ordering and search helper takes the list as its required last argument, so a forgotten call does not compile. `CatalogueShardCache.readArticles()` reads the words alone. The signatures are in `ACTIVE.md` until every client has moved.
+- 1590 tests in 89 files, typecheck, `lint:platform`, build, `dist:check`. Tests seen red first. Twelve guards broken: eleven caught at once, the twelfth after its missing test was added. Fakes only.
+
+### Sorted, paged catalogue lists and the in-title filter (2026-12-22)
+
+- `5af4491`: `CatalogueListApi`, `PagedList`, `MachaMediaListApi`, `CatalogueShardCache`, mapping moved to `mediaMapping.ts`. 1572 tests in 89 files, typecheck, `lint:platform`, build, `dist:check`. 32 guards broken one by one, each caught, four only after a missing test was added.
+- `1bbe19d`, the phone's four requests: `find`'s sort, `refresh(onProgress)`, `isCatalogueListsUnsupported`, `CatalogueShardStore`. 1580 tests in 89 files and the same checks. Ten guards broken, each caught, the tie-break only after its test data was fixed.
+- Both pushed on Tom's word. Tested against fakes only: no node serves the routes.
+
 ## 0.24.0, published 2026-12-02 (`gitHead` `953d101`)
 
 On Tom's word, for the Android TV client's 0.11.0. Tag `0.24.0` on `fd4293f`; the notes are in the tag. Since 0.23.0:

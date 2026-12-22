@@ -32,7 +32,7 @@ export interface MachaServices {
   mediaApi: MediaApi;
   /** Sorted pages of the library. Refused with `CATALOGUE_LISTS_UNSUPPORTED_CODE` until a node has the routes. */
   mediaListApi: MachaMediaListApi;
-  /** Finds text anywhere in a title. Reads nothing until refreshed. */
+  /** Finds text anywhere in a title, and holds the articles titles are ordered without. Reads nothing until asked. */
   catalogueShards: CatalogueShardCache;
   playbackResolver: PlaybackResolver;
   serverApi: ServerApi;
@@ -70,14 +70,15 @@ export function createMachaServices(options: MachaServicesOptions): MachaService
   const endpointRouter = new ClusterEndpointRouter(endpointRegistry);
   wireThroughput(endpointRegistry);
   const catalogueApi = new ClusterCatalogueApi(endpointRouter, auth);
+  const catalogueShards = new CatalogueShardCache(catalogueApi);
 
   return {
     catalogueApi,
     manageApi: new ClusterManageApi(endpointRouter, auth),
     usersApi: new ClusterUsersApi(endpointRouter, auth),
-    mediaApi: apiOverride ?? new MachaMediaApi(catalogueApi),
+    mediaApi: apiOverride ?? new MachaMediaApi(catalogueApi, undefined, () => catalogueShards.articles),
     mediaListApi: new MachaMediaListApi(catalogueApi),
-    catalogueShards: new CatalogueShardCache(catalogueApi),
+    catalogueShards,
     playbackResolver: playbackOverride ?? new ClusterPlaybackResolver(endpointRouter, auth),
     serverApi: new ClusterServerApi(endpointRouter, auth),
     clusterStatusApi: new ClusterStatusRouter(endpointRouter, auth),

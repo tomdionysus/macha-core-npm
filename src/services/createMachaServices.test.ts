@@ -32,6 +32,23 @@ describe('createMachaServices', () => {
     expect(services.managementAvailable).toBe(true);
   });
 
+  it('searches without the articles the server lists, once they are read', async () => {
+    const urls: URL[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      urls.push(url);
+      const body = url.pathname.endsWith('/shards')
+        ? { root: 'r', shards: Array.from({ length: 64 }, (_, index) => ({ index, id: `s${index}` })), articles: ['the'] }
+        : { items: [] };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const services = createMachaServices({ endpointRegistry: registry(), auth: fixedBearerToken('secret', fetchImpl) });
+    await services.mediaApi.search('the matrix');
+    await services.catalogueShards.readArticles();
+    await services.mediaApi.search('the matrix');
+    expect(urls.filter((url) => url.pathname.endsWith('/search')).map((url) => url.searchParams.get('q'))).toEqual(['the matrix', 'matrix']);
+  });
+
   it('needs no authentication to be constructed', () => {
     expect(() => createMachaServices({ endpointRegistry: registry() })).not.toThrow();
   });

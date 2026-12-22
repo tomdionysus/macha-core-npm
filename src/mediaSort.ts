@@ -1,5 +1,5 @@
 import { newestCatalogueFirst } from './recentMedia.js';
-import { compareIndexedTitles, sortMediaByIndexedTitle } from './titleIndex.js';
+import { compareIndexedTitles, sortMediaByIndexedTitle, type TitleArticles } from './titleIndex.js';
 import type { MediaSummary } from './types.js';
 
 /**
@@ -17,7 +17,7 @@ export interface MediaSort {
   /** What a client keys its own wording on. Core names no sort for a viewer. */
   key: MediaSortKey;
   /** A new array in this order. Never the one passed in. */
-  order(items: readonly MediaSummary[]): MediaSummary[];
+  order(items: readonly MediaSummary[], articles: TitleArticles): MediaSummary[];
 }
 
 /**
@@ -26,7 +26,7 @@ export interface MediaSort {
  * Items without a year come last: a missing year is unknown, and putting it
  * first would read as newer than everything.
  */
-export function newestYearFirst(items: readonly MediaSummary[]): MediaSummary[] {
+export function newestYearFirst(items: readonly MediaSummary[], articles: TitleArticles): MediaSummary[] {
   return [...items].sort((left, right) => {
     const leftYear = knownYear(left);
     const rightYear = knownYear(right);
@@ -35,13 +35,13 @@ export function newestYearFirst(items: readonly MediaSummary[]): MediaSummary[] 
       if (rightYear === undefined) return -1;
       return rightYear - leftYear;
     }
-    return compareIndexedTitles(left.title, right.title) || compareIds(left.id, right.id);
+    return compareIndexedTitles(left.title, right.title, articles) || compareIds(left.id, right.id);
   });
 }
 
 // Relevance is the server's own order. Only a search has one worth keeping.
 const RELEVANCE: MediaSort = { key: 'relevance', order: (items) => [...items] };
-const TITLE: MediaSort = { key: 'title', order: (items) => sortMediaByIndexedTitle([...items]) };
+const TITLE: MediaSort = { key: 'title', order: (items, articles) => sortMediaByIndexedTitle([...items], articles) };
 const YEAR: MediaSort = { key: 'year', order: newestYearFirst };
 const RECENT: MediaSort = { key: 'recent', order: newestCatalogueFirst };
 
@@ -64,10 +64,11 @@ export const DEFAULT_LIBRARY_SORT: MediaSortKey = 'title';
 export function orderMedia(
   items: readonly MediaSummary[],
   key: MediaSortKey,
-  sorts: readonly MediaSort[] = SEARCH_SORTS,
+  sorts: readonly MediaSort[],
+  articles: TitleArticles,
 ): MediaSummary[] {
   const sort = sorts.find((candidate) => candidate.key === key);
-  return sort ? sort.order(items) : [...items];
+  return sort ? sort.order(items, articles) : [...items];
 }
 
 /** Whether a stored or received value is a sort `sorts` offers, for reading a saved choice back. */

@@ -516,11 +516,14 @@ describe('search hits and their ancestry', () => {
       override search(query?: string): Promise<CatalogueItem[]> { this.queries.push(query ?? ''); return super.search(); }
     }
     const catalogue = new Recording([]);
-    const api = new MachaMediaApi(catalogue);
+    let articles: string[] | undefined;
+    const api = new MachaMediaApi(catalogue, undefined, () => articles);
+    await api.search('The Matrix');
+    articles = ['the', 'a'];
     await api.search('The Matrix');
     await expect(api.search('the')).resolves.toEqual([]);
     await expect(api.search('a x')).resolves.toEqual([]);
-    expect(catalogue.queries).toEqual(['Matrix']);
+    expect(catalogue.queries).toEqual(['The Matrix', 'Matrix']);
   });
 
   describe('narrowed to categories', () => {
@@ -928,6 +931,22 @@ describe('books (server 0.92.0)', () => {
     const details = await new MachaMediaApi(new Library()).details(PRATCHETT.id) as AuthorDetails;
     expect(details.kind).toBe('author');
     expect(details.books.map((item) => item.title)).toEqual(['The Colour of Magic', 'Mort', 'Good Omens', 'Troll Bridge', 'A Companion']);
+  });
+
+  it('orders books of one place or date without the articles it is given', async () => {
+    const first = book('book:1', 'The Alpha', 1);
+    const second = book('book:2', 'Beta', 1);
+    class Tied extends Library {
+      override list(kind?: CatalogueKind): Promise<CatalogueItem[]> { return Promise.resolve(kind === 'book' ? [first, second] : []); }
+    }
+    const order = async (id: string, articles?: string[]) => {
+      const details = await new MachaMediaApi(new Tied(), undefined, () => articles).details(id) as AuthorDetails | BookSeriesDetails;
+      return details.books.map((item) => item.title);
+    };
+    for (const id of [DISCWORLD.id, PRATCHETT.id]) {
+      expect(await order(id, ['the'])).toEqual(['The Alpha', 'Beta']);
+      expect(await order(id)).toEqual(['Beta', 'The Alpha']);
+    }
   });
 
   it('gives a book\'s page and a book hit in search their context', async () => {

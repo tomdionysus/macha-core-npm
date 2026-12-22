@@ -1,7 +1,7 @@
 import type { CatalogueApi, CatalogueConversion, CatalogueKind, ConversionFailureCode, ConversionFormat, ConversionRef } from './CatalogueApi.js';
 import { abortError } from '../errors.js';
 import type { MediaSummary } from '../types.js';
-import { compareIndexedTitles } from '../titleIndex.js';
+import { compareIndexedTitles, type TitleArticles } from '../titleIndex.js';
 
 /** The catalogue kinds books brought (server 0.92.0). */
 export const BOOK_KINDS: readonly CatalogueKind[] = ['book', 'author', 'series'];
@@ -159,7 +159,7 @@ export async function awaitConversion(
  * A book not in the series sorts with the unnumbered ones. Returns a new
  * array.
  */
-export function orderBooksInSeries<T extends Pick<MediaSummary, 'id' | 'title' | 'bookContext'>>(books: readonly T[], seriesId: string): T[] {
+export function orderBooksInSeries<T extends Pick<MediaSummary, 'id' | 'title' | 'bookContext'>>(books: readonly T[], seriesId: string, articles: TitleArticles): T[] {
   const indexOf = (book: T) => book.bookContext?.series.find((entry) => entry.id === seriesId)?.index ?? null;
   return [...books].sort((left, right) => {
     const a = indexOf(left);
@@ -169,7 +169,7 @@ export function orderBooksInSeries<T extends Pick<MediaSummary, 'id' | 'title' |
       if (b === null) return -1;
       return a - b;
     }
-    return compareIndexedTitles(left.title, right.title) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+    return compareIndexedTitles(left.title, right.title, articles) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
   });
 }
 
@@ -186,7 +186,7 @@ function publicationKey(published: string | undefined): string | undefined {
  * date is used as it stands, otherwise the year named in the text, otherwise
  * the item's `year`. Returns a new array.
  */
-export function orderBooksByPublication<T extends Pick<MediaSummary, 'id' | 'title' | 'year' | 'bookContext'>>(books: readonly T[]): T[] {
+export function orderBooksByPublication<T extends Pick<MediaSummary, 'id' | 'title' | 'year' | 'bookContext'>>(books: readonly T[], articles: TitleArticles): T[] {
   const date = (book: T) => publicationKey(book.bookContext?.published) ?? (book.year !== undefined ? String(book.year).padStart(4, '0') : undefined);
   return [...books].sort((left, right) => {
     const a = date(left);
@@ -196,6 +196,6 @@ export function orderBooksByPublication<T extends Pick<MediaSummary, 'id' | 'tit
       if (b === undefined) return -1;
       return a < b ? -1 : 1;
     }
-    return compareIndexedTitles(left.title, right.title) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+    return compareIndexedTitles(left.title, right.title, articles) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
   });
 }

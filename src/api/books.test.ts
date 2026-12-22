@@ -51,13 +51,23 @@ describe('orderBooksInSeries', () => {
   it('orders by the index in that series, fractions between, unnumbered last, ties by title', () => {
     const ordered = orderBooksInSeries([
       inSeries('none-b', null, 'B'), inSeries('two', 2), inSeries('half', 1.5), inSeries('none-a', null, 'A'), inSeries('one', 1),
-    ], 'series:s');
+    ], 'series:s', undefined);
     expect(ordered.map((book) => book.id)).toEqual(['one', 'half', 'two', 'none-a', 'none-b']);
+  });
+
+  it('breaks a tie of titles without the articles given and no others', () => {
+    const books = [inSeries('t', 1, 'The Alpha'), inSeries('b', 1, 'Beta')];
+    const order = (articles: string[] | undefined) => [
+      orderBooksInSeries(books, 'series:s', articles).map(({ id }) => id),
+      orderBooksByPublication(books, articles).map(({ id }) => id),
+    ];
+    expect(order(['the'])).toEqual([['t', 'b'], ['t', 'b']]);
+    expect(order(undefined)).toEqual([['b', 't'], ['b', 't']]);
   });
 
   it('does not reorder its input', () => {
     const input = [inSeries('two', 2), inSeries('one', 1)];
-    orderBooksInSeries(input, 'series:s');
+    orderBooksInSeries(input, 'series:s', undefined);
     expect(input.map((book) => book.id)).toEqual(['two', 'one']);
   });
 });
@@ -133,7 +143,7 @@ describe('orderBooksByPublication', () => {
       book('free', 'September 2005'),
       book('later', '2010-01-02'),
       book('earlier', '2001-06'),
-    ]);
+    ], undefined);
     expect(ordered.map((entry) => entry.id)).toEqual(['earlier', 'free', 'later']);
   });
 
@@ -142,7 +152,7 @@ describe('orderBooksByPublication', () => {
       book('undated', 'unknown'),
       book('by-year', 'Spring', 1999),
       book('dated', '2003-01-01'),
-    ]);
+    ], undefined);
     expect(ordered.map((entry) => entry.id)).toEqual(['by-year', 'dated', 'undated']);
   });
 });

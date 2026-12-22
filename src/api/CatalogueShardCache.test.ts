@@ -14,7 +14,7 @@ function item(id: string, title: string, kind: CatalogueKind = 'movie'): Catalog
 
 /** A catalogue of shards; the id of each names its content, as a hash would. */
 function catalogue(content: Record<string, CatalogueShardItem[]>) {
-  const state = { ids: Object.keys(content), content, articles: ['the'] };
+  const state = { ids: Object.keys(content), content, articles: ['the', 'a'] };
   const shards = vi.fn(async () => ({
     root: state.ids.join(), shards: state.ids.map((id, index) => ({ index, id })), articles: state.articles,
   }));
@@ -35,8 +35,25 @@ describe('CatalogueShardCache', () => {
     expect(cache.articles).toBeUndefined();
     await cache.refresh();
     expect(shard).toHaveBeenCalledTimes(2);
-    expect(cache.articles).toEqual(['the']);
+    expect(cache.articles).toEqual(['the', 'a']);
     expect(titles(cache.find('movie', ''))).toEqual(['Alien', 'Brazil']);
+  });
+
+  it('reads the articles alone, without a shard, and keeps them when a later read fails', async () => {
+    const { cache, shards, shard } = catalogue({ a: [item('1', 'Alien')] });
+    await expect(cache.readArticles()).resolves.toEqual(['the', 'a']);
+    expect(cache.articles).toEqual(['the', 'a']);
+    expect(shard).not.toHaveBeenCalled();
+    shards.mockRejectedValueOnce(new TypeError('offline'));
+    await expect(cache.readArticles()).rejects.toThrow('offline');
+    expect(cache.articles).toEqual(['the', 'a']);
+  });
+
+  it('orders by the articles the server lists', async () => {
+    const { cache, state } = catalogue({ a: [item('1', 'Der Untergang'), item('2', 'The Matrix')] });
+    state.articles = ['der'];
+    await cache.refresh();
+    expect(titles(cache.find('movie', ''))).toEqual(['The Matrix', 'Der Untergang']);
   });
 
   it('reads again only the shard that changed, and replaces all it held', async () => {

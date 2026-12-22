@@ -14,48 +14,55 @@ export const ALPHABET_INDEX = [
 export type AlphabetIndexKey = (typeof ALPHABET_INDEX)[number];
 
 /**
- * The words a title is ordered without, when leading. Search drops one at
- * the start of a query, and only there, by Tom's ruling of 2026-10-04, so
- * ordering and search cannot disagree about which words are ignored.
+ * The words a title is ordered without, when leading: the server's list, set
+ * by its administrator (Tom, 2026-12-22). `CatalogueShardCache.articles` has
+ * it. `undefined` is no list known, and then no word is skipped. Search drops
+ * the same words at the start of a query, so the two cannot disagree.
  */
-export const IGNORED_TITLE_WORDS: readonly string[] = ['the', 'an', 'a'];
+export type TitleArticles = readonly string[] | undefined;
 
-const LEADING_ARTICLE = new RegExp(`^(?:${IGNORED_TITLE_WORDS.join('|')})\\s+`, 'i');
 const COMBINING_MARKS = /\p{M}/gu;
 const TITLE_COLLATOR = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 const ALPHABET_ORDER = new Map<AlphabetIndexKey, number>(ALPHABET_INDEX.map((key, index) => [key, index]));
 
-export function indexedTitle(title: string): string {
-  const trimmed = title.trim();
-  const withoutArticle = trimmed.replace(LEADING_ARTICLE, '').trimStart();
-  return withoutArticle.length > 0 ? withoutArticle : trimmed;
+/** Whether `word` is one of the articles, whole and without regard to case. */
+export function isTitleArticle(word: string, articles: TitleArticles): boolean {
+  const wanted = word.toLowerCase();
+  return articles?.some((article) => article.toLowerCase() === wanted) ?? false;
 }
 
-function foldedInitial(title: string): string {
-  return indexedTitle(title)
+/** The title less one leading article. A title that is only an article keeps it. */
+export function indexedTitle(title: string, articles: TitleArticles): string {
+  const trimmed = title.trim();
+  const space = trimmed.search(/\s/);
+  return space > 0 && isTitleArticle(trimmed.slice(0, space), articles) ? trimmed.slice(space).trimStart() : trimmed;
+}
+
+function foldedInitial(title: string, articles: TitleArticles): string {
+  return indexedTitle(title, articles)
     .normalize('NFKD')
     .replace(COMBINING_MARKS, '')
     .slice(0, 1)
     .toUpperCase();
 }
 
-export function alphabetIndexKey(title: string): AlphabetIndexKey {
-  const initial = foldedInitial(title);
+export function alphabetIndexKey(title: string, articles: TitleArticles): AlphabetIndexKey {
+  const initial = foldedInitial(title, articles);
   return /^[A-Z]$/.test(initial) ? initial as AlphabetIndexKey : 'other';
 }
 
-export function compareIndexedTitles(a: string, b: string): number {
-  const bucket = (ALPHABET_ORDER.get(alphabetIndexKey(a)) ?? 0) - (ALPHABET_ORDER.get(alphabetIndexKey(b)) ?? 0);
+export function compareIndexedTitles(a: string, b: string, articles: TitleArticles): number {
+  const bucket = (ALPHABET_ORDER.get(alphabetIndexKey(a, articles)) ?? 0) - (ALPHABET_ORDER.get(alphabetIndexKey(b, articles)) ?? 0);
   if (bucket !== 0) return bucket;
 
-  const indexed = TITLE_COLLATOR.compare(indexedTitle(a), indexedTitle(b));
+  const indexed = TITLE_COLLATOR.compare(indexedTitle(a, articles), indexedTitle(b, articles));
   return indexed !== 0 ? indexed : TITLE_COLLATOR.compare(a, b);
 }
 
-export function sortMediaByIndexedTitle(items: MediaSummary[]): MediaSummary[] {
-  return [...items].sort((a, b) => compareIndexedTitles(a.title, b.title));
+export function sortMediaByIndexedTitle(items: MediaSummary[], articles: TitleArticles): MediaSummary[] {
+  return [...items].sort((a, b) => compareIndexedTitles(a.title, b.title, articles));
 }
 
-export function availableAlphabetKeys(items: MediaSummary[]): Set<AlphabetIndexKey> {
-  return new Set(items.map((item) => alphabetIndexKey(item.title)));
+export function availableAlphabetKeys(items: MediaSummary[], articles: TitleArticles): Set<AlphabetIndexKey> {
+  return new Set(items.map((item) => alphabetIndexKey(item.title, articles)));
 }
