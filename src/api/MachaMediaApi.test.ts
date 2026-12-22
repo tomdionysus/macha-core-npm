@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { CatalogueApi, CatalogueArtwork, CatalogueItem, CatalogueKind, CatalogueSearchFilter, CatalogueStatus } from './CatalogueApi.js';
 import { MachaMediaApi } from './MachaMediaApi.js';
 import { ArtworkHostPreference } from '../state/artworkHost.js';
-import type { AuthorDetails, BookSeriesDetails } from '../types.js';
+import { mapArtwork } from './mediaMapping.js';
+import type { ArtworkRef, AuthorDetails, BookSeriesDetails } from '../types.js';
 
 function catalogueItem(id: string, kind: CatalogueKind, partial: Partial<CatalogueItem> = {}): CatalogueItem {
   return {
@@ -358,6 +359,62 @@ describe('where artwork can be fetched from', () => {
     expect(api.artworkUrls({ id: 'art-1', mimeType: 'image/jpeg' })).toEqual([
       { url: 'http://node/artwork/art-1', requiresAuthorization: true },
     ]);
+  });
+});
+
+describe('artwork by the width it is drawn at', () => {
+  const BASE = 'http://a/api/v1/catalogue/artwork/art-1';
+  const SIGNED = `${BASE}?exp=${Date.now() + 3_600_000}&sig=abc`;
+  const ref = {
+    id: 'art-1', mimeType: 'image/jpeg', url: SIGNED, width: 2000, height: 3000,
+    // In no order: nothing says the server sorts them.
+    sizes: [{ width: 720, height: 1080 }, { width: 160, height: 240 }, { width: 320, height: 480 }],
+  };
+  const lead = (width?: number, of: ArtworkRef = ref) => new MachaMediaApi(new FakeCatalogue()).artworkUrls(of, width)[0].url;
+
+  it('asks for the smallest size that covers the width', () => {
+    expect(lead(100)).toBe(`${SIGNED}&w=160`);
+    expect(lead(160)).toBe(`${SIGNED}&w=160`);
+    expect(lead(160.5)).toBe(`${SIGNED}&w=320`);
+    expect(lead(400)).toBe(`${SIGNED}&w=720`);
+  });
+
+  it('asks for the original with no width, when no size covers it, and from a node that lists none', () => {
+    expect(lead()).toBe(SIGNED);
+    expect(lead(721)).toBe(SIGNED);
+    expect(lead(Number.NaN)).toBe(SIGNED);
+    expect(lead(100, { id: 'art-1', mimeType: 'image/jpeg', url: SIGNED })).toBe(SIGNED);
+  });
+
+  it('asks every node for the same size, signed or not', () => {
+    const catalogue = new FakeCatalogue();
+    catalogue.artworkUrls = (id: string) => ['a', 'b'].map((node) => ({ url: `http://${node}/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true }));
+    const api = new MachaMediaApi(catalogue);
+    const query = SIGNED.slice(BASE.length);
+    const other = BASE.replace('//a', '//b');
+    expect(api.artworkUrls(ref, 300)).toEqual([
+      { url: `${BASE}${query}&w=320`, requiresAuthorization: false },
+      { url: `${other}${query}&w=320`, requiresAuthorization: false },
+      { url: `${BASE}?w=320`, requiresAuthorization: true },
+      { url: `${other}?w=320`, requiresAuthorization: true },
+    ]);
+    expect(api.artworkUrls({ ...ref, url: undefined }, 300).map(({ url }) => url)).toEqual([`${BASE}?w=320`, `${other}?w=320`]);
+  });
+});
+
+describe('the sizes an artwork entry lists', () => {
+  const poster = (extra: object) => mapArtwork([{ role: 'poster', id: 'art-1', mime_type: 'image/jpeg', ...extra }])?.poster;
+
+  it('are carried, with the original\'s own size', () => {
+    const sizes = [{ width: 160, height: 240 }];
+    expect(poster({ width: 2000, height: 3000, sizes })).toEqual({ id: 'art-1', mimeType: 'image/jpeg', url: undefined, width: 2000, height: 3000, sizes });
+  });
+
+  it('are absent from an older node, and a damaged one is left out', () => {
+    expect(Object.keys(poster({}) ?? {})).toEqual(['id', 'mimeType', 'url']);
+    expect(poster({ width: '9', height: null, sizes: [null, { width: 0, height: 5 }, { width: 160 }, { width: 320, height: 480 }] }))
+      .toEqual({ id: 'art-1', mimeType: 'image/jpeg', url: undefined, sizes: [{ width: 320, height: 480 }] });
+    expect(poster({ sizes: 'x' })).not.toHaveProperty('sizes');
   });
 });
 

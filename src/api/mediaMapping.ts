@@ -1,4 +1,4 @@
-import type { CatalogueArtwork, CatalogueItem } from './CatalogueApi.js';
+import type { ArtworkSize, CatalogueArtwork, CatalogueItem } from './CatalogueApi.js';
 import { availabilityMembers } from './availability.js';
 import type {
   Artwork, ArtworkRef, BookContext, Episode, MediaSummary, MusicHierarchyContext, SeasonSummary,
@@ -179,11 +179,28 @@ export function availabilityOf(item: CatalogueItem): Pick<MediaSummary, 'availab
   };
 }
 
+function isPixels(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/** What an entry says of its sizes, each part only when it is there and usable. */
+function artworkSizes(item: CatalogueArtwork): Pick<ArtworkRef, 'width' | 'height' | 'sizes'> {
+  const listed: unknown = item.sizes;
+  const sizes = Array.isArray(listed)
+    ? (listed as Array<Partial<ArtworkSize> | null>).flatMap((size) => (isPixels(size?.width) && isPixels(size.height) ? [{ width: size.width, height: size.height }] : []))
+    : [];
+  return {
+    ...(isPixels(item.width) ? { width: item.width } : {}),
+    ...(isPixels(item.height) ? { height: item.height } : {}),
+    ...(sizes.length > 0 ? { sizes } : {}),
+  };
+}
+
 export function mapArtwork(items: CatalogueArtwork[]): Artwork | undefined {
   if (items.length === 0) return undefined;
   const byRole = (roles: string[]): ArtworkRef | undefined => {
     const item = items.find((candidate) => roles.includes(candidate.role));
-    return item ? { id: item.id, mimeType: item.mime_type, url: item.url } : undefined;
+    return item ? { id: item.id, mimeType: item.mime_type, url: item.url, ...artworkSizes(item) } : undefined;
   };
   const result: Artwork = {
     poster: byRole(['poster', 'cover']),

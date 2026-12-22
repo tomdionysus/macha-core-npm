@@ -66,8 +66,13 @@ export interface MediaApi {
    * {@link MediaApi.noteArtworkLoaded}; without it this ordering never
    * learns anything and every swap renames every poster. See
    * `ArtworkHostPreference`.
+   *
+   * `width` is the width it will be drawn at, in device pixels (layout width
+   * times pixel ratio). Every candidate then asks for the smallest size the
+   * node lists that covers it. Without a width, or when no listed size covers
+   * it, they ask for the original, as a detail view wants.
    */
-  artworkUrls(ref: ArtworkRef): ArtworkSource[];
+  artworkUrls(ref: ArtworkRef, width?: number): ArtworkSource[];
   /**
    * Report that an artwork URL loaded, so later candidates prefer its host.
    *

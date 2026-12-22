@@ -1,5 +1,5 @@
 import type { PlatformName } from './platform/Platform.js';
-import type { CatalogueKind } from './api/CatalogueApi.js';
+import type { ArtworkSize, CatalogueKind } from './api/CatalogueApi.js';
 import type { Availability, AvailabilityMembers } from './api/availability.js';
 
 export type MediaKind = CatalogueKind;
@@ -48,6 +48,11 @@ export interface ArtworkRef {
    * paragraph above warns against.*
    */
   url?: string;
+  /** The original's own size in pixels, when the node states it. */
+  width?: number;
+  height?: number;
+  /** The smaller sizes the node has made. `MediaApi.artworkUrls` picks among them. */
+  sizes?: readonly ArtworkSize[];
 }
 
 export interface Artwork {

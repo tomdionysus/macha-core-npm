@@ -12,6 +12,12 @@ export type CatalogueKind =
   | 'author'
   | 'series';
 
+/** One size an artwork can be fetched at, in pixels. */
+export interface ArtworkSize {
+  width: number;
+  height: number;
+}
+
 /** A book's place in one series (server 0.92.0). */
 export interface CatalogueSeriesRef {
   series_id: string;
@@ -29,6 +35,11 @@ export interface CatalogueArtwork {
   mime_type: string;
   /** Short-lived signed capability URL. Absent from a node that has not yet upgraded. */
   url?: string;
+  /** The original's own size in pixels. Absent from a node that does not state it. */
+  width?: number;
+  height?: number;
+  /** The smaller sizes already made. Absent from a node that makes none. */
+  sizes?: ArtworkSize[];
 }
 
 /** An item above this one, by name, so a list needs no second list to say whose it is. */

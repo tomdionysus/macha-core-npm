@@ -100,6 +100,21 @@ function expiredCapability(url: string): boolean {
   return expiry !== null && Number(expiry[1]) <= Date.now();
 }
 
+/**
+ * The smallest size the node lists that covers `width`, or `undefined` for the
+ * original. Only a listed size is asked for: it exists and never changes,
+ * where one not made yet is answered by another size, cached briefly.
+ */
+function coveringWidth(ref: ArtworkRef, width: number | undefined): number | undefined {
+  if (width === undefined) return undefined;
+  const covering = (ref.sizes ?? []).map((size) => size.width).filter((listed) => listed >= width);
+  return covering.length > 0 ? Math.min(...covering) : undefined;
+}
+
+function atWidth(url: string, width: number | undefined): string {
+  return width === undefined ? url : `${url}${url.includes('?') ? '&' : '?'}w=${width}`;
+}
+
 /** Every author and series the books reference. */
 function bookReferences(items: readonly CatalogueItem[]): string[] {
   return items.filter((item) => item.kind === 'book')
@@ -333,11 +348,14 @@ export class MachaMediaApi implements MediaApi {
     return hits.map((item) => searchHit(item, known));
   }
 
-  artworkUrls(ref: ArtworkRef): ArtworkSource[] {
+  artworkUrls(ref: ArtworkRef, width?: number): ArtworkSource[] {
+    const size = coveringWidth(ref, width);
     const nodes = this.catalogue.artworkUrls(ref.id);
-    const signed = ref.url;
+    const sizedNodes = nodes.map((node) => ({ ...node, url: atWidth(node.url, size) }));
+    // The signature covers the id and expiry only, so a size can be added.
+    const signed = ref.url && atWidth(ref.url, size);
     this.artworkHost.chooseOnce(nodes, signed);
-    if (!signed) return nodes;
+    if (!signed) return sizedNodes;
     // The signed URL first: no header needed, so it is the only kind usable
     // from an image loader that cannot set them, and the server owns
     // fetching, decode and HTTP caching for it.
@@ -364,7 +382,7 @@ export class MachaMediaApi implements MediaApi {
     // authenticated entry coexist: the query string is what separates them,
     // and a capability without one was already excluded above.
     const unique = new Map<string, ArtworkSource>();
-    for (const source of [...capability, ...nodes]) {
+    for (const source of [...capability, ...sizedNodes]) {
       if (!unique.has(source.url)) unique.set(source.url, source);
     }
     // Then promote whichever node last served artwork, which is the whole of
