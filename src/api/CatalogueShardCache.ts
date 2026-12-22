@@ -3,7 +3,9 @@ import {
   STALE_SHARD_CODE, type CatalogueListApi, type CatalogueShardItem, type CatalogueShardRef, type CatalogueSort,
 } from './CatalogueListApi.js';
 import { MachaApiError } from './MachaCatalogueApi.js';
-import { compareIndexedTitles, type TitleArticles } from '../titleIndex.js';
+import { abortError, endIfAborted } from '../errors.js';
+import type { TimeSlices } from '../runtime/TimeSlices.js';
+import { compareTitleOrderKeys, titleOrderKey, type TitleArticles, type TitleOrderKey } from '../titleIndex.js';
 
 const MAX_SHARD_READS = 4;
 /** How many shard lists one refresh reads, when shards are superseded as it reads them. */
@@ -34,12 +36,17 @@ function isShardItem(value: unknown): value is CatalogueShardItem {
   return typeof item.id === 'string' && typeof item.kind === 'string' && typeof item.title === 'string';
 }
 
+interface Hit {
+  item: CatalogueShardItem;
+  key: TitleOrderKey;
+}
+
 /** The server's rules: an unknown value last both ways, and ties by title, then id. */
-function comparison(sort: CatalogueSort, articles: TitleArticles): (a: CatalogueShardItem, b: CatalogueShardItem) => number {
+function comparison(sort: CatalogueSort): (a: Hit, b: Hit) => number {
   const direction = sort.startsWith('-') ? -1 : 1;
-  const byTitle = (a: CatalogueShardItem, b: CatalogueShardItem) => compareIndexedTitles(a.title, b.title, articles) || (a.id < b.id ? -1 : 1);
+  const byTitle = (a: Hit, b: Hit) => compareTitleOrderKeys(a.key, b.key) || (a.item.id < b.item.id ? -1 : 1);
   if (sort === 'title' || sort === '-title') return (a, b) => direction * byTitle(a, b);
-  const value = (item: CatalogueShardItem) => (sort.endsWith('year') ? item.year : item.added_ns) ?? undefined;
+  const value = ({ item }: Hit) => (sort.endsWith('year') ? item.year : item.added_ns) ?? undefined;
   return (a, b) => {
     const [first, second] = [value(a), value(b)];
     if (first === second) return byTitle(a, b);
@@ -49,9 +56,19 @@ function comparison(sort: CatalogueSort, articles: TitleArticles): (a: Catalogue
   };
 }
 
+type FoldedItems = readonly { item: CatalogueShardItem; title: string }[];
+
 interface HeldShard {
   id: string;
-  items: readonly { item: CatalogueShardItem; title: string }[];
+  items: FoldedItems;
+}
+
+/** One refresh, and those waiting for it. */
+interface Refresh {
+  done: Promise<void>;
+  control: AbortController;
+  callers: number;
+  listeners: Set<ShardProgress>;
 }
 
 /**
@@ -59,17 +76,20 @@ interface HeldShard {
  * not answer: a filter that matches anywhere in a title. Nothing is read
  * until `refresh`, and after the first only the shards that changed are.
  *
+ * Its work on titles is done in slices. Parsing one shard's JSON is not, and
+ * cannot be.
+ *
  * What it holds has no availability and no artwork URLs. Read the items on
  * screen with `itemsById`.
  */
 export class CatalogueShardCache {
   private readonly held = new Map<number, HeldShard>();
   private words: TitleArticles;
-  private refreshing?: Promise<void>;
-  private readonly listeners = new Set<ShardProgress>();
+  private refreshing?: Refresh;
 
   constructor(
     private readonly source: Pick<CatalogueListApi, 'shards' | 'shard'>,
+    private readonly slices: TimeSlices,
     private readonly store?: CatalogueShardStore,
   ) {}
 
@@ -89,33 +109,67 @@ export class CatalogueShardCache {
    * Bring what is held up to date. Callers share one refresh. If a read fails
    * it rejects and keeps every shard that did arrive, so the next refresh
    * reads only the rest. A shard the store holds is not asked of a node, and
-   * a store that fails is worked without.
+   * a store that fails is worked without. A caller whose signal aborts stops
+   * waiting at once, and the refresh ends when none is left.
    */
-  refresh(onProgress?: ShardProgress): Promise<void> {
-    if (onProgress) this.listeners.add(onProgress);
-    this.refreshing ??= this.update().finally(() => {
-      this.refreshing = undefined;
-      this.listeners.clear();
+  refresh(onProgress?: ShardProgress, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason ?? abortError());
+    const refresh = this.refreshing ??= this.begin();
+    refresh.callers += 1;
+    if (onProgress) refresh.listeners.add(onProgress);
+    if (!signal) return refresh.done;
+
+    return new Promise((resolve, reject) => {
+      const leave = () => {
+        if (onProgress) refresh.listeners.delete(onProgress);
+        refresh.callers -= 1;
+        if (refresh.callers === 0) {
+          if (this.refreshing === refresh) this.refreshing = undefined;
+          refresh.control.abort();
+        }
+        reject(signal.reason ?? abortError());
+      };
+      signal.addEventListener('abort', leave, { once: true });
+      const end = () => signal.removeEventListener('abort', leave);
+      refresh.done.then(() => { end(); resolve(); }, (error: unknown) => { end(); reject(error); });
     });
-    return this.refreshing;
   }
 
-  /** The items of `kind` with `text` anywhere in the title, ignoring case and accents. */
-  find(kind: CatalogueKind, text: string, sort: CatalogueSort = 'title'): CatalogueShardItem[] {
+  /**
+   * The items of `kind` with `text` anywhere in the title, ignoring case and
+   * accents, from what is held when it is called. Abort it when the text
+   * changes.
+   */
+  async find(kind: CatalogueKind, text: string, sort: CatalogueSort = 'title', signal?: AbortSignal): Promise<CatalogueShardItem[]> {
+    endIfAborted(signal);
     const wanted = folded(text.trim());
-    const found: CatalogueShardItem[] = [];
-    for (const { items } of this.held.values()) {
-      for (const { item, title } of items) if (item.kind === kind && title.includes(wanted)) found.push(item);
+    const articles = this.words;
+    const hits: Hit[] = [];
+    for (const { items } of [...this.held.values()]) {
+      for (const { item, title } of items) {
+        if (item.kind === kind && title.includes(wanted)) hits.push({ item, key: titleOrderKey(item.title, articles) });
+        if (this.slices.due()) await this.slices.pause(signal);
+      }
     }
-    return found.sort(comparison(sort, this.words));
+    return (await this.slices.sort(hits, comparison(sort), signal)).map(({ item }) => item);
   }
 
-  private async update(): Promise<void> {
+  private begin(): Refresh {
+    const control = new AbortController();
+    const listeners = new Set<ShardProgress>();
+    const done = this.update(control.signal, listeners).finally(() => {
+      if (this.refreshing?.control === control) this.refreshing = undefined;
+    });
+    return { done, control, callers: 0, listeners };
+  }
+
+  private async update(signal: AbortSignal, listeners: ReadonlySet<ShardProgress>): Promise<void> {
     for (let lists = 1; ; lists += 1) {
-      const { shards, articles } = await this.source.shards();
+      const { shards, articles } = await this.source.shards(signal);
+      endIfAborted(signal);
       this.words = articles;
       const changed = shards.filter(({ index, id }) => this.held.get(index)?.id !== id);
-      const superseded = await this.read(changed, shards.length);
+      const superseded = await this.read(changed, shards.length, signal, listeners);
       if (!superseded) {
         if (changed.length > 0) await this.store?.keep(shards.map(({ id }) => id)).catch(() => undefined);
         return;
@@ -125,18 +179,24 @@ export class CatalogueShardCache {
   }
 
   /** Read these shards, a few at once. Answers the refusal if one had been superseded. */
-  private async read(changed: readonly CatalogueShardRef[], total: number): Promise<MachaApiError | undefined> {
+  private async read(
+    changed: readonly CatalogueShardRef[],
+    total: number,
+    signal: AbortSignal,
+    listeners: ReadonlySet<ShardProgress>,
+  ): Promise<MachaApiError | undefined> {
     const queue = [...changed];
     let superseded: MachaApiError | undefined;
     let left = changed.length;
-    const report = () => this.listeners.forEach((listener) => listener(left, total));
+    const report = () => listeners.forEach((listener) => listener(left, total));
     report();
     const reader = async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {
         const { index, id } = next;
         try {
-          const items = await this.shard(id);
-          this.held.set(index, { id, items: items.map((item) => ({ item, title: folded(item.title) })) });
+          const items = await this.shard(id, signal);
+          endIfAborted(signal);
+          this.held.set(index, { id, items });
           left -= 1;
           report();
         } catch (error) {
@@ -153,11 +213,25 @@ export class CatalogueShardCache {
     return superseded;
   }
 
-  private async shard(id: string): Promise<readonly CatalogueShardItem[]> {
-    const stored: unknown = await this.store?.read(id).catch(() => undefined);
-    if (Array.isArray(stored) && stored.every(isShardItem)) return stored;
-    const items = await this.source.shard(id);
+  private async shard(id: string, signal: AbortSignal): Promise<FoldedItems> {
+    const stored = await this.fold(await this.store?.read(id).catch(() => undefined), signal);
+    if (stored) return stored;
+    const items = await this.source.shard(id, signal);
+    const read = await this.fold(items, signal);
+    if (!read) throw new MachaApiError('Macha catalogue returned an invalid shard.', 502, 'invalid_response');
     await this.store?.write(id, items).catch(() => undefined);
-    return items;
+    return read;
+  }
+
+  /** `undefined` if they are not shard items. */
+  private async fold(items: unknown, signal: AbortSignal): Promise<FoldedItems | undefined> {
+    if (!Array.isArray(items)) return undefined;
+    const read: { item: CatalogueShardItem; title: string }[] = [];
+    for (const item of items as readonly unknown[]) {
+      if (!isShardItem(item)) return undefined;
+      read.push({ item, title: folded(item.title) });
+      if (this.slices.due()) await this.slices.pause(signal);
+    }
+    return read;
   }
 }

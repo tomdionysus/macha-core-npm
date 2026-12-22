@@ -31,12 +31,16 @@ export interface CataloguePageQuery {
   titleFrom?: string;
   /** `nextCursor` of the page before, with the same query. */
   cursor?: string;
+  /** Start at this position, from 0, in place of `cursor`. Past the end is a page of nothing. */
+  offset?: number;
 }
 
 export interface CataloguePage {
   items: CatalogueItem[];
   /** How many items the whole list has. */
   total: number;
+  /** The state of the catalogue it was cut from, as `CatalogueShardList.root`. A node a sync has not reached answers an older one. */
+  root: string;
   /** Absent on the last page. */
   nextCursor?: string;
 }

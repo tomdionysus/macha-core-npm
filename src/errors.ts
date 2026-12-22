@@ -34,3 +34,8 @@ export function abortError(message = 'Aborted'): Error {
   error.name = 'AbortError';
   return error;
 }
+
+/** `signal.throwIfAborted()`, which older platforms lack, as they do `reason`. */
+export function endIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw signal.reason ?? abortError();
+}

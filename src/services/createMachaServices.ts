@@ -21,6 +21,8 @@ import type { PlaybackResolver } from '../playback/PlaybackResolver.js';
 import type { EndpointRegistry } from '../cluster/EndpointRegistry.js';
 import { EndpointBandwidth } from '../cluster/EndpointBandwidth.js';
 import { setTransferRecorder } from '../api/transferRecorder.js';
+import { machaHost } from '../runtime/host.js';
+import { TimeSlices } from '../runtime/TimeSlices.js';
 import { MachaClientConfiguration } from '../runtime/configuration.js';
 import { ClusterEndpointRouter } from '../cluster/endpointRouting.js';
 import { NO_AUTH, type AuthenticatedFetch } from '../api/SessionManager.js';
@@ -53,7 +55,15 @@ export interface MachaServicesOptions {
   auth?: AuthenticatedFetch;
   apiOverride?: MediaApi;
   playbackOverride?: PlaybackResolver;
+  /**
+   * Lets everything waiting on the thread run, between slices of long work.
+   * A `setTimeout` of 0 when absent; a host with something quicker or better
+   * placed (after a frame, say) hands it in.
+   */
+  yieldToHost?: () => Promise<void>;
 }
+
+const nextTask = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
 
 /**
  * Build the whole service set over one endpoint registry.
@@ -70,7 +80,7 @@ export function createMachaServices(options: MachaServicesOptions): MachaService
   const endpointRouter = new ClusterEndpointRouter(endpointRegistry);
   wireThroughput(endpointRegistry);
   const catalogueApi = new ClusterCatalogueApi(endpointRouter, auth);
-  const catalogueShards = new CatalogueShardCache(catalogueApi);
+  const catalogueShards = new CatalogueShardCache(catalogueApi, new TimeSlices(() => machaHost().now(), options.yieldToHost ?? nextTask));
 
   return {
     catalogueApi,

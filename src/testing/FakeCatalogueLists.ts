@@ -1,0 +1,125 @@
+import type { CatalogueItem } from '../api/CatalogueApi.js';
+import {
+  CATALOGUE_SHARD_COUNT, MAX_CATALOGUE_PAGE, STALE_SHARD_CODE, type CatalogueListApi, type CataloguePage, type CataloguePageQuery,
+  type CatalogueShardItem, type CatalogueShardList, type CatalogueSort,
+} from '../api/CatalogueListApi.js';
+import { MachaApiError } from '../api/MachaCatalogueApi.js';
+import { endIfAborted } from '../errors.js';
+
+const WORDS = [
+  'Alder', 'Basalt', 'Cinder', 'Dune', 'Ember', 'Fjord', 'Granite', 'Harbour', 'Island', 'Juniper', 'Kestrel', 'Lantern', 'Meadow',
+  'Nettle', 'Orchard', 'Pebble', 'Quarry', 'River', 'Summit', 'Thicket', 'Umber', 'Valley', 'Willow', 'Xenon', 'Yarrow', 'Zephyr',
+];
+const FIRST_YEAR = 1950;
+const YEARS = 75;
+/** Prime, so a step of it visits every title once, in no order a title sort would give. */
+const STRIDE = 7919;
+
+/**
+ * A catalogue of `count` films, answered as a node with the list routes
+ * does, for measuring a view on a very large library. It answers from
+ * arithmetic, not by sorting, so what a measurement shows is the view's work
+ * and core's. No network and no `JSON.parse`: measure those apart.
+ *
+ * It models the design, and has not been checked against a node.
+ */
+export class FakeCatalogueLists implements CatalogueListApi {
+  private revision = 1;
+  /** By title position: when it was added, first to last. */
+  private readonly addedRank: number[];
+  /** By when it was added: its title position. */
+  private readonly byAdded: number[];
+
+  constructor(private readonly count: number) {
+    if (count % STRIDE === 0 && count > 0) throw new RangeError(`count must not be a multiple of ${STRIDE}.`);
+    this.byAdded = Array.from({ length: count }, (_, rank) => (rank * STRIDE) % count);
+    this.addedRank = new Array<number>(count).fill(0);
+    this.byAdded.forEach((position, rank) => { this.addedRank[position] = rank; });
+  }
+
+  /** As if one title was edited: a new root, and one new shard. */
+  change(): void {
+    this.revision += 1;
+  }
+
+  async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<CataloguePage> {
+    endIfAborted(signal);
+    if (query.offset !== undefined && query.cursor !== undefined) throw new MachaApiError('offset with cursor', 400, 'bad_query');
+    if (query.titlePrefix !== undefined || query.titleFrom !== undefined) throw new Error('FakeCatalogueLists has no title_prefix or title_from.');
+    const total = query.kind === 'movie' ? this.count : 0;
+    const start = query.offset ?? Number(query.cursor ?? 0);
+    const end = Math.min(total, start + Math.min(query.limit, MAX_CATALOGUE_PAGE));
+    const items: CatalogueItem[] = [];
+    for (let rank = start; rank < end; rank += 1) items.push(this.item(this.position(query.sort, rank)));
+    return { items, total, root: this.root(), ...(end < total ? { nextCursor: String(end) } : {}) };
+  }
+
+  async itemsById(ids: readonly string[], signal?: AbortSignal): Promise<CatalogueItem[]> {
+    endIfAborted(signal);
+    return ids.flatMap((id) => {
+      const position = Number(id.replace('film-', ''));
+      return position >= 0 && position < this.count ? [this.item(position)] : [];
+    });
+  }
+
+  async shards(signal?: AbortSignal): Promise<CatalogueShardList> {
+    endIfAborted(signal);
+    return {
+      root: this.root(),
+      shards: Array.from({ length: CATALOGUE_SHARD_COUNT }, (_, index) => ({ index, id: this.shardId(index) })),
+      articles: ['the', "l'"],
+    };
+  }
+
+  async shard(id: string, signal?: AbortSignal): Promise<CatalogueShardItem[]> {
+    endIfAborted(signal);
+    const index = Number(id.split('-')[1]);
+    if (id !== this.shardId(index)) throw new MachaApiError('superseded', 404, STALE_SHARD_CODE);
+    const items: CatalogueShardItem[] = [];
+    for (let position = index; position < this.count; position += CATALOGUE_SHARD_COUNT) items.push(this.item(position));
+    return items;
+  }
+
+  private root(): string {
+    return `root-${this.revision}`;
+  }
+
+  private shardId(index: number): string {
+    return `shard-${index}-${index === 0 ? this.revision : 1}`;
+  }
+
+  private year(position: number): number {
+    return FIRST_YEAR + Math.floor((position * YEARS) / this.count);
+  }
+
+  /** The title position of what a sort has at `rank`. */
+  private position(sort: CatalogueSort, rank: number): number {
+    const last = this.count - 1;
+    switch (sort) {
+      case 'title': case 'year': return rank;
+      case '-title': return last - rank;
+      case 'added': return this.byAdded[rank]!;
+      case '-added': return this.byAdded[last - rank]!;
+      case '-year': {
+        // Years run with the titles, so a year is a block: the blocks are
+        // taken last to first, each in title order.
+        const block = Math.floor(((last - rank) * YEARS) / this.count);
+        const first = Math.ceil((block * this.count) / YEARS);
+        const next = Math.ceil(((block + 1) * this.count) / YEARS);
+        return first + (rank - (this.count - next));
+      }
+    }
+  }
+
+  private item(position: number): CatalogueItem {
+    const word = WORDS[Math.floor((position * WORDS.length) / this.count)]!;
+    const article = position % 7 === 0 ? 'The ' : position % 11 === 0 ? "L'" : '';
+    const title = `${article}${word} ${position}`;
+    const added = this.addedRank[position]! + 1;
+    return {
+      id: `film-${position}`, kind: 'movie', title, sort_title: title, synopsis: '', parent_id: null, year: this.year(position),
+      season_number: null, episode_number: null, disc_number: null, track_number: null, aliases: [], external_ids: {}, media_ids: [],
+      artwork: [], revision: 1, updated_ns: added, added_ns: added,
+    };
+  }
+}

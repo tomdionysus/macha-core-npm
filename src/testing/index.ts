@@ -9,4 +9,5 @@
  * This entry point deliberately depends on no test runner. It is plain
  * classes, usable from Vitest, Jest, node:test or a scratch script.
  */
+export { FakeCatalogueLists } from './FakeCatalogueLists.js';
 export { FakePlayer, createFakePlayer, type FakePlayerPlayCall } from './FakePlayer.js';

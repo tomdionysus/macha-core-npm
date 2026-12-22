@@ -180,12 +180,13 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
     const params = queryString([
       ['type', query.kind], ['sort', query.sort], ['title_prefix', query.titlePrefix], ['title_from', query.titleFrom],
       ['limit', String(Math.min(query.limit, MAX_CATALOGUE_PAGE))], ['cursor', query.cursor],
+      ['offset', query.offset === undefined ? undefined : String(query.offset)],
     ]);
-    const response = await this.getJson<ItemEnvelope & { total?: unknown; next_cursor?: unknown }>(`/api/v1/catalogue/items?${params}`, signal);
+    const response = await this.getJson<ItemEnvelope & { total?: unknown; root?: unknown; next_cursor?: unknown }>(`/api/v1/catalogue/items?${params}`, signal);
     const items = this.items(response).map((item) => this.withAbsoluteArtworkUrls(item));
-    const { total, next_cursor: next } = response;
-    if (typeof total !== 'number') throw listsUnsupported();
-    return { items, total, ...(typeof next === 'string' && next ? { nextCursor: next } : {}) };
+    const { total, root, next_cursor: next } = response;
+    if (typeof total !== 'number' || typeof root !== 'string') throw listsUnsupported();
+    return { items, total, root, ...(typeof next === 'string' && next ? { nextCursor: next } : {}) };
   }
 
   async itemsById(ids: readonly string[], signal?: AbortSignal): Promise<CatalogueItem[]> {

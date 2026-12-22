@@ -61,16 +61,29 @@ export function alphabetIndexKey(title: string, articles: TitleArticles): Alphab
   return /^[A-Z]$/.test(initial) ? initial as AlphabetIndexKey : 'other';
 }
 
-export function compareIndexedTitles(a: string, b: string, articles: TitleArticles): number {
-  const bucket = (ALPHABET_ORDER.get(alphabetIndexKey(a, articles)) ?? 0) - (ALPHABET_ORDER.get(alphabetIndexKey(b, articles)) ?? 0);
-  if (bucket !== 0) return bucket;
+/** What a title is ordered by, worked out once instead of at every comparison. */
+export interface TitleOrderKey {
+  bucket: number;
+  indexed: string;
+  title: string;
+}
 
-  const indexed = TITLE_COLLATOR.compare(indexedTitle(a, articles), indexedTitle(b, articles));
-  return indexed !== 0 ? indexed : TITLE_COLLATOR.compare(a, b);
+export function titleOrderKey(title: string, articles: TitleArticles): TitleOrderKey {
+  return { bucket: ALPHABET_ORDER.get(alphabetIndexKey(title, articles)) ?? 0, indexed: indexedTitle(title, articles), title };
+}
+
+export function compareTitleOrderKeys(a: TitleOrderKey, b: TitleOrderKey): number {
+  return a.bucket - b.bucket || TITLE_COLLATOR.compare(a.indexed, b.indexed) || TITLE_COLLATOR.compare(a.title, b.title);
+}
+
+export function compareIndexedTitles(a: string, b: string, articles: TitleArticles): number {
+  return compareTitleOrderKeys(titleOrderKey(a, articles), titleOrderKey(b, articles));
 }
 
 export function sortMediaByIndexedTitle(items: MediaSummary[], articles: TitleArticles): MediaSummary[] {
-  return [...items].sort((a, b) => compareIndexedTitles(a.title, b.title, articles));
+  return items.map((item) => ({ item, key: titleOrderKey(item.title, articles) }))
+    .sort((a, b) => compareTitleOrderKeys(a.key, b.key))
+    .map(({ item }) => item);
 }
 
 export function availableAlphabetKeys(items: MediaSummary[], articles: TitleArticles): Set<AlphabetIndexKey> {

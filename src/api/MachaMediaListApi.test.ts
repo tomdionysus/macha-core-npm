@@ -16,7 +16,7 @@ const ALBUM = { id: 'al', kind: 'album', title: 'Album', year: 1999 } as const;
 const ARTIST = { id: 'ar', kind: 'artist', title: 'Artist' } as const;
 
 function catalogue(answer: (query: CataloguePageQuery) => CatalogueItem[]) {
-  const page = vi.fn(async (query: CataloguePageQuery) => ({ items: answer(query), total: 40, nextCursor: 'n' }));
+  const page = vi.fn(async (query: CataloguePageQuery) => ({ items: answer(query), total: 40, root: 'r', nextCursor: 'n' }));
   const itemsById = vi.fn(async (ids: readonly string[]) => ids.map((id) => item(id, 'movie')));
   const unused = async (): Promise<never> => { throw new Error('not expected'); };
   const lists: CatalogueListApi = { page, itemsById, shards: unused, shard: unused };
@@ -34,7 +34,7 @@ describe('MachaMediaListApi', () => {
     const answer = await api.page(query);
     expect(page).toHaveBeenCalledTimes(1);
     expect(page.mock.calls[0]![0]).toEqual(query);
-    expect(answer).toMatchObject({ total: 40, nextCursor: 'n' });
+    expect(answer).toMatchObject({ total: 40, root: 'r', nextCursor: 'n' });
     expect(answer.items[0]!.musicContext).toEqual({
       album: { id: 'al', title: 'Album', year: 1999 }, artist: { id: 'ar', title: 'Artist' },
       artwork: { id: 'c', mimeType: 'image/jpeg', url: undefined },

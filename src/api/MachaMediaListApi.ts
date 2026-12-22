@@ -1,6 +1,6 @@
 import type { CatalogueKind } from './CatalogueApi.js';
 import type { CatalogueListApi, CataloguePageQuery } from './CatalogueListApi.js';
-import type { ListPage } from './PagedList.js';
+import type { RootedPage } from './WindowedList.js';
 import type { LibraryHome, MediaSummary } from '../types.js';
 import { listedSummary } from './mediaMapping.js';
 
@@ -12,8 +12,8 @@ import { listedSummary } from './mediaMapping.js';
 export class MachaMediaListApi {
   constructor(private readonly lists: CatalogueListApi) {}
 
-  /** One page. Hand it to a `PagedList` to read a list as far as it is scrolled. */
-  async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<ListPage<MediaSummary>> {
+  /** One page. Hand it to a `WindowedList`, by `offset`, or to a `PagedList`, by `cursor`. */
+  async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<RootedPage<MediaSummary>> {
     const page = await this.lists.page(query, signal);
     return { ...page, items: page.items.map(listedSummary) };
   }

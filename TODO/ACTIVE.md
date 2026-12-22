@@ -8,15 +8,15 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**In progress: a windowed list for very large libraries** (asked by the phone, 2026-12-22, relaying Tom on lists of tens of thousands of titles: they load asynchronously, never lock the screen, never jump, scroll smoothly, and can be left at any time; "DON'T spin the main thread loading, even in JS."). Asked of core:
-1. A sparse list by position: `total` known from the first answer; `window(start, count)` loads only the pages covering it, drops pages far from the last window, and cancels reads for windows no longer wanted. It needs `offset` on `/catalogue/items`, which the phone says is being asked of the server: confirm the shape with Macha. `PagedList.loadTo` reads from the start, so it cannot jump.
-2. No long JavaScript task in the list path: a budget of a few ms. Shard reads, folding, `find()` and sorting work in slices that yield, and can be cancelled. The yield and the clock are handed in. `JSON.parse` of one shard (270 KB) cannot be sliced in JavaScript, so measure it and say so.
-3. A fake catalogue of 50,000 titles in core's tests, which the phone also runs on the A85.
-No list cache meanwhile. The phone falls back to whole lists on old nodes.
+**In progress:** rebuilding `dist` with the windowed list, once the phone says no bundle is being built. The code is committed and pushed, not released; see `COMPLETED.md`. No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes, and measures the fake catalogue and the parse of one shard on the A85.
 
-**Just finished**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`. `dist` is built from it.
+**Before it**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`. `dist` is built from it.
 
 Decisions, with reasons:
+- When the catalogue changes, `WindowedList` shows each page as it was until its replacement arrives, so nothing jumps or blanks. Two pages may briefly hold the same item, so a row is keyed by position.
+- Only a root not seen before makes held pages stale. Nodes a sync has not reached answer an older root for a while, and each swing between the two would read the window again. `refresh()` forgets the roots seen, for a catalogue put back as it was.
+- A window reads a page twice at most, so an import that changes the root with every answer cannot keep it reading.
+- A page with no `root` is a node too old: Macha sends it on every page, and without it a move cannot be noticed.
 - `artworkUrls` asks only for a size the node lists. A listed one exists and never changes; one not made yet is answered by another size, cached briefly. So core holds no copy of the server's six widths.
 - The original error is `MachaConnectionError.original`, not `cause`. The accessors walk `cause`, and a platform's `code` would read as the server's.
 - A bug in a transport still cools the node down: fetch reports a dead network as a `TypeError` too, so core cannot tell them apart. The log now shows the message.

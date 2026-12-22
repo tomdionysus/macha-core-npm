@@ -21,6 +21,7 @@ export {
   defaultNow,
   type MachaHost,
 } from './runtime/host.js';
+export { TimeSlices } from './runtime/TimeSlices.js';
 export {
   publishConnectionState,
   subscribeConnectionState,
@@ -61,6 +62,7 @@ export * from './api/CatalogueListApi.js';
 export * from './api/CatalogueShardCache.js';
 export * from './api/MachaMediaListApi.js';
 export * from './api/PagedList.js';
+export * from './api/WindowedList.js';
 export * from './api/ClusterAcquisitionApi.js';
 export * from './api/ClusterCatalogueApi.js';
 export * from './api/ClusterManageApi.js';

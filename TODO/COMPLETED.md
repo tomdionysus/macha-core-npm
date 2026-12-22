@@ -10,6 +10,18 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ## On `develop`, not released
 
+### A windowed list for very large libraries (2026-12-22)
+
+Asked by the phone, relaying Tom on lists of tens of thousands of titles: they load asynchronously, never lock the screen, never jump, and can be left at any time.
+
+- **`WindowedList`**: `window(start, count)`, `item(index)`, `total`, `refresh()`, `close()`, `onChange`. Pages of 100, five kept either side, four reads at once. It reads only under the window and cancels what is no longer wanted.
+- **`offset`** on `CataloguePageQuery`, and **`root`** on every page, as Macha confirmed them: `offset` is 0-based after filters; past the end is an empty page with `total`; with `cursor` it is `400 bad_query`, malformed `400 bad_offset`; any depth costs the same.
+- **`TimeSlices`**: 4 ms of work, then a pause. `CatalogueShardCache` folds, filters and sorts through it. `createMachaServices` takes an optional `yieldToHost`.
+- **Breaking:** `CatalogueShardCache.find` is asynchronous and takes a signal, `refresh` takes a signal, and the constructor takes the slices before the store.
+- **`FakeCatalogueLists`** in `@machafoundation/core/testing`: a catalogue of any size, answered by arithmetic.
+- Measured at 50,000 titles (Node, busy Mac): longest task 4.2 ms; 41 ms of work to fold, 290 ms in 71 tasks to list and sort all of it, 13 ms to filter. One 250 KB shard parsed in 1.2 ms. A parse cannot be sliced.
+- 1638 tests in 92 files, typecheck, `lint:platform`. 42 guards broken, all caught, nine only after a test was added or sharpened. Fakes only: no node serves the routes.
+
 ### Elided articles, artwork by size, and what an unreachable error hides (2026-12-22)
 
 - **A refused session no longer looks like a dead cluster (a bug in 0.24.0).** `SessionManager.fetch` throws `SessionRefusedError` or `SessionNotStartedError` before sending anything, but `fetchWithTimeout` turned both into a connection error, so a routed call failed as "no endpoint could be reached" and charged every node. Both now carry `notSent`; `requestNotSent` reads it, and the error comes back as thrown, with no walk and no charge.
