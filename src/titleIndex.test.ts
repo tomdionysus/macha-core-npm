@@ -106,6 +106,26 @@ describe('the list of articles', () => {
     }
   });
 
+  it('drops an elided article, which ends in an apostrophe and needs no space after it', () => {
+    const list = ['le', "l'", 'l\u2019', 'the'];
+    expect(indexedTitle("L'Avventura", list)).toBe('Avventura');
+    expect(alphabetIndexKey("L'Avventura", list)).toBe('A');
+    expect(indexedTitle("L' Avventura", list)).toBe('Avventura');
+    expect(indexedTitle('L\u2019Avventura', list)).toBe('Avventura');
+    expect(indexedTitle("L'", list)).toBe("L'");
+    // One only, whichever kind comes first.
+    expect(indexedTitle("L'The Band", list)).toBe('The Band');
+    expect(indexedTitle("The L'Avventura", list)).toBe("L'Avventura");
+    // Without the apostrophe an entry is a whole word, and it matches as written.
+    expect(indexedTitle('Lebanon', list)).toBe('Lebanon');
+    expect(indexedTitle("L'Avventura", ['l', 'l\u2019'])).toBe("L'Avventura");
+  });
+
+  it('is matched as written, without folding accents', () => {
+    expect(indexedTitle('\u00c0 bout de souffle', ['a'])).toBe('\u00c0 bout de souffle');
+    expect(indexedTitle('\u00c0 bout de souffle', ['\u00e0'])).toBe('bout de souffle');
+  });
+
   it('is matched as whole words, whatever the case of either, and never as a pattern', () => {
     expect(indexedTitle('THE  Matrix', ['The'])).toBe('Matrix');
     expect(indexedTitle('Theatre of Blood', ['the'])).toBe('Theatre of Blood');

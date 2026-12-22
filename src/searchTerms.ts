@@ -1,4 +1,4 @@
-import { isTitleArticle, type TitleArticles } from './titleIndex.js';
+import { withoutLeadingArticle, type TitleArticles } from './titleIndex.js';
 
 /**
  * The fewest characters of real search terms worth sending. Two, from the web
@@ -9,9 +9,9 @@ export const MIN_SEARCH_TERM_LENGTH = 2;
 
 /**
  * The words of a query that a search keys on: the query without a leading
- * article, one of the words titles are ordered without, matched whole and
- * without regard to case. With no list of articles it is searched as typed. Whitespace is collapsed and trimmed, and `''` means
- * nothing is left to search for.
+ * article, matched as title ordering matches it (`withoutLeadingArticle`).
+ * With no list of articles it is searched as typed. Whitespace is collapsed
+ * and trimmed, and `''` means nothing is left to search for.
  *
  * Tom's ruling, 2026-10-04, narrowing the one of 2026-09-24: those words are
  * dropped only at the start of the query, never after it. With the English
@@ -20,12 +20,12 @@ export const MIN_SEARCH_TERM_LENGTH = 2;
  * nothing, while "Plan A" and "Return of the King" are searched as typed.
  * One word is dropped, as title ordering drops one.
  *
- * Words are split on whitespace only, so "a-team" and "the," stay as typed.
+ * A word ends at whitespace, so "a-team" and "the," stay as typed. An elided
+ * article is dropped too: "l'avventura" searches for "avventura", which the
+ * server finds, since it matches within a title.
  */
 export function searchTerms(query: string, articles: TitleArticles): string {
-  const words = query.split(/\s+/).filter((word) => word.length > 0);
-  if (words.length > 0 && isTitleArticle(words[0], articles)) words.shift();
-  return words.join(' ');
+  return withoutLeadingArticle(query, articles).replace(/\s+/g, ' ');
 }
 
 /** Whether a query leaves enough to search for. A client asks this before searching at all. */

@@ -41,6 +41,9 @@ describe('the list of articles', () => {
     expect(searchTerms('Der Untergang', ['Der'])).toBe('Untergang');
     expect(searchTerms('the matrix', ['der'])).toBe('the matrix');
     expect(searchTerms('the  matrix', undefined)).toBe('the matrix');
+    // The server matches "avventura" within "L'Avventura", so nothing is lost.
+    expect(searchTerms(" L'Avventura  1960", ["l'"])).toBe('Avventura 1960');
+    expect(searchTerms("l'", ["l'"])).toBe('');
     expect(isSearchable('the', [])).toBe(true);
     expect(isSearchable('der', ['der'])).toBe(false);
   });

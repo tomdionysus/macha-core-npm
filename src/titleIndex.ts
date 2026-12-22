@@ -25,17 +25,27 @@ const COMBINING_MARKS = /\p{M}/gu;
 const TITLE_COLLATOR = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 const ALPHABET_ORDER = new Map<AlphabetIndexKey, number>(ALPHABET_INDEX.map((key, index) => [key, index]));
 
-/** Whether `word` is one of the articles, whole and without regard to case. */
-export function isTitleArticle(word: string, articles: TitleArticles): boolean {
-  const wanted = word.toLowerCase();
-  return articles?.some((article) => article.toLowerCase() === wanted) ?? false;
+const ELIDED = /['\u2019]$/;
+
+/**
+ * `text`, trimmed, less one leading article, which may leave `''`. An article
+ * is matched as written but for case, accents and all, as the server does. It
+ * is a whole word, unless it ends in an apostrophe: "l'" is followed by its
+ * noun with no space, so it matches the start of "L'Avventura".
+ */
+export function withoutLeadingArticle(text: string, articles: TitleArticles): string {
+  const trimmed = text.trim();
+  const article = articles?.find((candidate) => {
+    const start = trimmed.slice(0, candidate.length);
+    if (start.toLowerCase() !== candidate.toLowerCase()) return false;
+    return ELIDED.test(candidate) || /^(\s|$)/.test(trimmed.slice(candidate.length));
+  });
+  return article === undefined ? trimmed : trimmed.slice(article.length).trimStart();
 }
 
 /** The title less one leading article. A title that is only an article keeps it. */
 export function indexedTitle(title: string, articles: TitleArticles): string {
-  const trimmed = title.trim();
-  const space = trimmed.search(/\s/);
-  return space > 0 && isTitleArticle(trimmed.slice(0, space), articles) ? trimmed.slice(space).trimStart() : trimmed;
+  return withoutLeadingArticle(title, articles) || title.trim();
 }
 
 function foldedInitial(title: string, articles: TitleArticles): string {
