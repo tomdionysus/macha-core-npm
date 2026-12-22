@@ -6,7 +6,15 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 ## Resume here (2026-12-22)
 
-**In progress:** nothing in the code. Committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`. `dist` is built from it.
+**Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
+
+**In progress: a windowed list for very large libraries** (asked by the phone, 2026-12-22, relaying Tom on lists of tens of thousands of titles: they load asynchronously, never lock the screen, never jump, scroll smoothly, and can be left at any time; "DON'T spin the main thread loading, even in JS."). Asked of core:
+1. A sparse list by position: `total` known from the first answer; `window(start, count)` loads only the pages covering it, drops pages far from the last window, and cancels reads for windows no longer wanted. It needs `offset` on `/catalogue/items`, which the phone says is being asked of the server: confirm the shape with Macha. `PagedList.loadTo` reads from the start, so it cannot jump.
+2. No long JavaScript task in the list path: a budget of a few ms. Shard reads, folding, `find()` and sorting work in slices that yield, and can be cancelled. The yield and the clock are handed in. `JSON.parse` of one shard (270 KB) cannot be sliced in JavaScript, so measure it and say so.
+3. A fake catalogue of 50,000 titles in core's tests, which the phone also runs on the A85.
+No list cache meanwhile. The phone falls back to whole lists on old nodes.
+
+**Just finished**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`. `dist` is built from it.
 
 Decisions, with reasons:
 - `artworkUrls` asks only for a size the node lists. A listed one exists and never changes; one not made yet is answered by another size, cached briefly. So core holds no copy of the server's six widths.
