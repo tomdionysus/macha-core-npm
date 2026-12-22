@@ -45,10 +45,24 @@ let clusterUnreachableReported = false;
  * itself; the message is log text. Core writes no viewer text.
  */
 export class MachaConnectionError extends Error {
-  constructor(message = 'No Macha endpoint answered the request.') {
+  /**
+   * `original` is what the request threw, for the log. It is not `cause`: the
+   * accessors in `endpointFailure.ts` walk `cause` for what the server said,
+   * and a platform's own `code` there would read as the server's.
+   */
+  constructor(message = 'No Macha endpoint answered the request.', public readonly original?: unknown) {
     super(message);
     this.name = 'MachaConnectionError';
   }
+}
+
+/**
+ * Whether the error says, in its `notSent` field, that no request was made: the
+ * session manager had no token to send one with. No node was asked, so none is
+ * charged, no other is tried, and the caller gets the error as it was thrown.
+ */
+export function requestNotSent(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as { notSent?: unknown }).notSent === true);
 }
 
 /**
@@ -92,8 +106,8 @@ export class MachaRequestTimeoutError extends MachaConnectionError {
   }
 }
 
-export function serverUnreachable(): MachaConnectionError {
-  return new MachaConnectionError();
+export function serverUnreachable(original?: unknown): MachaConnectionError {
+  return new MachaConnectionError(undefined, original);
 }
 
 /** Publish one application-level transition per cluster outage, not one event per failed request. */

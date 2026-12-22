@@ -262,6 +262,8 @@ export interface SessionIdentityChange {
  * that is what `reason` is for.
  */
 export class SessionNotStartedError extends MachaConnectionError {
+  /** See `requestNotSent`. */
+  readonly notSent = true;
   constructor(public readonly reason: 'not-started' | 'stopped') {
     super(reason === 'not-started'
       ? 'The Macha session manager has not been started, so this request has nothing to authenticate against.'
@@ -283,6 +285,8 @@ export class SessionNotStartedError extends MachaConnectionError {
  * timer, because the answer would be the same (Tom, 2026-12-01).
  */
 export class SessionRefusedError extends Error {
+  /** See `requestNotSent`. */
+  readonly notSent = true;
   readonly status?: number;
   readonly code?: string;
   constructor(public readonly failure: SessionMintFailure) {

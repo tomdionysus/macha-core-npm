@@ -1,13 +1,23 @@
 import type { EndpointCandidate, EndpointRegistry, MachaEndpoint } from './EndpointRegistry.js';
 import { machaHost } from '../runtime/host.js';
 import { endpointFailure, failureBlamesEndpoint, isPerTitleFailure, MachaClusterRouteError, mutationOutcomeUnknown, noEndpointError, retryableEndpointFailure, unreachableEndpointFailure } from './endpointFailure.js';
-import { MachaRequestTimeoutError, reportClusterReachable } from '../api/serverConnection.js';
+import { MachaConnectionError, MachaRequestTimeoutError, requestNotSent, reportClusterReachable } from '../api/serverConnection.js';
 import { createClientLogger } from '../diagnostics/ClientLog.js';
 import { abortError } from '../errors.js';
 
 export type EndpointOperation<T> = (endpoint: MachaEndpoint) => Promise<T>;
 
 const log = createClientLogger('cluster.routing');
+
+/**
+ * The error behind a failed attempt, for its log line. `fetch` reports a dead
+ * network as a `TypeError`, and so does a bug in the transport, so only the
+ * message tells the two apart.
+ */
+function whatFailed(error: unknown): { errorName?: string; errorMessage: string } {
+  const thrown = error instanceof MachaConnectionError ? error.original ?? error : error;
+  return thrown instanceof Error ? { errorName: thrown.name, errorMessage: thrown.message } : { errorMessage: String(thrown) };
+}
 
 /**
  * How long after a write the reads and writes that follow go to the node that
@@ -129,6 +139,7 @@ export class ClusterEndpointRouter {
       log.debug('mutation-success', { endpointId: endpoint.id });
       return result;
     }, (error) => {
+      if (requestNotSent(error)) throw error;
       const retryable = retryableEndpointFailure(error);
       // A write that ran out of time was being done, not refused: the node
       // is charged nothing, and the caller learns the outcome is unknown
@@ -224,7 +235,7 @@ export class ClusterEndpointRouter {
         if (failureBlamesEndpoint(error)) this.registry.recordFailure(endpoint.id);
         failed.push(endpoint.id);
         lastError = endpointFailure(endpoint.id, endpoint.baseUrl, error);
-        log.debug('find-endpoint-failed', { endpointId: endpoint.id, unreachable: unreachableEndpointFailure(error) });
+        log.debug('find-endpoint-failed', { endpointId: endpoint.id, unreachable: unreachableEndpointFailure(error), ...whatFailed(error) });
       }
     }
     // One reachable node explicitly saying "not available yet" is a valid
@@ -278,7 +289,7 @@ export class ClusterEndpointRouter {
           else this.registry.recordFailure(endpoint.id);
         }
         lastError = endpointFailure(endpoint.id, endpoint.baseUrl, error);
-        log.debug('route-endpoint-failed', { endpointId: endpoint.id, unreachable: unreachableEndpointFailure(error) });
+        log.debug('route-endpoint-failed', { endpointId: endpoint.id, unreachable: unreachableEndpointFailure(error), ...whatFailed(error) });
       }
     }
     if (lastError) {

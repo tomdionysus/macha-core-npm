@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapEndpoints, EndpointRegistry } from './EndpointRegistry.js';
 import { ClusterEndpointRouter, READ_YOUR_WRITES_MS } from './endpointRouting.js';
 import { configureMachaHost, resetMachaHost } from '../runtime/host.js';
-import { MachaRequestTimeoutError, reportClusterReachable } from '../api/serverConnection.js';
+import { MachaConnectionError, MachaRequestTimeoutError, reportClusterReachable } from '../api/serverConnection.js';
 import { failureRetryAfterMs, MachaClusterRouteError, mutationOutcomeUnknown } from './endpointFailure.js';
+import { fetchWithTimeout } from '../api/httpCompat.js';
+import { SessionNotStartedError, SessionRefusedError, type SessionMintFailure } from '../api/SessionManager.js';
 import { MachaApiError } from '../api/MachaCatalogueApi.js';
 import { clearClientDiagnostics, clientDiagnosticsSnapshot, configureClientDiagnostics } from '../diagnostics/ClientLog.js';
 
@@ -118,6 +120,42 @@ describe('ClusterEndpointRouter', () => {
       .filter((entry) => entry.scope === 'cluster.routing')
       .map((entry) => entry.event);
     expect(events).toEqual(['route-attempt', 'route-endpoint-failed', 'route-attempt', 'route-success']);
+  });
+
+  // Thrown by the session manager before anything is sent, so no node was asked.
+  // 401 and 503 because a refusal carries the status of the mint it stands for.
+  it.each([
+    new SessionRefusedError({ reason: 'refused', message: 'no', status: 401, code: 'anonymous_disabled' } as SessionMintFailure),
+    new SessionRefusedError({ reason: 'refused', message: 'no', status: 403, code: 'anonymous_disabled' } as SessionMintFailure),
+    new SessionNotStartedError('stopped'),
+  ])('hands back %s as it is, asks no other node and charges none', async (thrown) => {
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    const router = new ClusterEndpointRouter(registry);
+    const send = vi.fn(() => Promise.reject(thrown));
+    const operation = () => fetchWithTimeout(send, 'http://a/x', {}, 1000);
+    await expect(router.request(operation)).rejects.toBe(thrown);
+    await expect(router.find(operation)).rejects.toBe(thrown);
+    await expect(router.mutation(operation)).rejects.toBe(thrown);
+    await expect(router.pinned(registry.candidates()[0].endpoint, operation)).rejects.toBe(thrown);
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(registry.candidates().map(({ health }) => health.consecutiveFailures)).toEqual([0, 0]);
+  });
+
+  it('says in the log what failed, behind an unreachable server too', async () => {
+    const router = new ClusterEndpointRouter(new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b'])));
+    const fail = (endpoint: { id: string }) => Promise.reject(endpoint.id === 'http://a'
+      ? new MachaConnectionError(undefined, new TypeError('x is not a function'))
+      : new TypeError('Network request failed'));
+    await expect(router.request(fail)).rejects.toThrow();
+    await expect(router.find(fail)).rejects.toThrow();
+    const said = clientDiagnosticsSnapshot()
+      .filter((entry) => entry.event === 'route-endpoint-failed' || entry.event === 'find-endpoint-failed')
+      .map((entry) => entry.data);
+    const each = [
+      expect.objectContaining({ endpointId: 'http://a', errorName: 'TypeError', errorMessage: 'x is not a function' }),
+      expect.objectContaining({ endpointId: 'http://b', errorName: 'TypeError', errorMessage: 'Network request failed' }),
+    ];
+    expect(said).toEqual([...each, ...each]);
   });
 
   it('does not let an exhausted foreground read declare a cluster-wide outage', async () => {

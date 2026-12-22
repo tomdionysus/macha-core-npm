@@ -1,4 +1,4 @@
-import { MachaRequestTimeoutError, serverUnreachable } from './serverConnection.js';
+import { MachaRequestTimeoutError, requestNotSent, serverUnreachable } from './serverConnection.js';
 import { currentTransferRecorder } from './transferRecorder.js';
 
 export type HeaderValues = Record<string, string | undefined>;
@@ -48,8 +48,8 @@ export async function fetchWithTimeout(
     return await fetcher(url, { ...init, signal: controller.signal });
   } catch (error) {
     if (timedOut) throw new MachaRequestTimeoutError(`Request to ${url} exceeded ${timeoutMs} ms.`, timeoutMs);
-    if (isAbortError(error)) throw error;
-    throw serverUnreachable();
+    if (isAbortError(error) || requestNotSent(error)) throw error;
+    throw serverUnreachable(error);
   } finally {
     clearTimeout(timer);
     consumerSignal?.removeEventListener('abort', onConsumerAbort);

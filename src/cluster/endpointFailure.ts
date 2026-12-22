@@ -1,4 +1,4 @@
-import { MachaConnectionError, MachaRequestTimeoutError } from '../api/serverConnection.js';
+import { MachaConnectionError, MachaRequestTimeoutError, requestNotSent } from '../api/serverConnection.js';
 
 export type EndpointFailureKind = 'transport' | 'unavailable' | 'capacity' | 'session-missing';
 
@@ -81,6 +81,9 @@ function failureReason(error: unknown): string | undefined {
 }
 
 export function retryableEndpointFailure(error: unknown): boolean {
+  // Before the status: a refused session carries the status of its mint, and a
+  // 401 there would otherwise walk the cluster.
+  if (requestNotSent(error)) return false;
   const reason = failureReason(error);
   // A stated reason outranks the status. A node reporting a 5xx for a file it
   // cannot decode is telling the truth about the file, and asking its

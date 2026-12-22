@@ -10,6 +10,14 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ## On `develop`, not released
 
+### Elided articles, artwork by size, and what an unreachable error hides (2026-12-22)
+
+- **A refused session no longer looks like a dead cluster (a bug in 0.24.0).** `SessionManager.fetch` throws `SessionRefusedError` or `SessionNotStartedError` before sending anything, but `fetchWithTimeout` turned both into a connection error, so a routed call failed as "no endpoint could be reached" and charged every node. Both now carry `notSent`; `requestNotSent` reads it, and the error comes back as thrown, with no walk and no charge.
+- **The error behind `serverUnreachable`** is kept as `MachaConnectionError.original`, and `route-endpoint-failed` and `find-endpoint-failed` log its name and message.
+- **Elided articles:** an entry ending in ' or ’ needs no space after it. `withoutLeadingArticle` serves ordering and search; it replaces the exported `isTitleArticle`, which no client used.
+- **`artworkUrls(ref, width?)`** adds `w=` for the smallest listed size that covers the width, on every candidate. `ArtworkRef` gains `width`, `height` and `sizes`.
+- 1602 tests in 89 files, typecheck, `lint:platform`, build, `dist:check`. Eleven tests seen red first; 30 guards broken, all caught. Fakes only: no node serves the sizes yet.
+
 ### The server's articles replace the fixed list (2026-12-22)
 
 - **Breaking:** `IGNORED_TITLE_WORDS` is gone, and every ordering and search helper takes the list as its required last argument, so a forgotten call does not compile. `CatalogueShardCache.readArticles()` reads the words alone. The signatures are in `ACTIVE.md` until every client has moved.

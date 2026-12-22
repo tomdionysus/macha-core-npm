@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout } from './httpCompat.js';
+import { playbackFailureCode } from '../cluster/endpointFailure.js';
 import { MachaConnectionError } from './serverConnection.js';
 
 describe('fetchWithTimeout', () => {
@@ -30,6 +31,15 @@ describe('fetchWithTimeout', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps the error behind an unreachable server, without lending it the server\'s voice', async () => {
+    const original = Object.assign(new TypeError('undefined is not a function'), { code: 'ECONNREFUSED' });
+    const failure: unknown = await fetchWithTimeout(() => Promise.reject(original), 'http://node.test/x', {}, 1000).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(MachaConnectionError);
+    expect((failure as MachaConnectionError).original).toBe(original);
+    // A platform's own code must not read as one the server stated.
+    expect(playbackFailureCode(failure)).toBeUndefined();
   });
 
   it('surfaces a caller-supplied cancellation as a plain AbortError, not a timeout', async () => {

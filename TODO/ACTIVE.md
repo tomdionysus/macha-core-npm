@@ -6,7 +6,15 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 ## Resume here (2026-12-22)
 
-**In progress:** nothing in the code. The articles hard cut is done and pushed, not released; see `COMPLETED.md`.
+**In progress:** nothing in the code. Committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`. `dist` is built from it.
+
+Decisions, with reasons:
+- `artworkUrls` asks only for a size the node lists. A listed one exists and never changes; one not made yet is answered by another size, cached briefly. So core holds no copy of the server's six widths.
+- The original error is `MachaConnectionError.original`, not `cause`. The accessors walk `cause`, and a platform's `code` would read as the server's.
+- A bug in a transport still cools the node down: fetch reports a dead network as a `TypeError` too, so core cannot tell them apart. The log now shows the message.
+- Search drops an elided article: the server matches within a title, so "avventura" finds "L'Avventura" (macha `src/catalogue/catalogue.cpp:59-106`).
+
+The articles hard cut is done and pushed (`685cf19`), not released; see `COMPLETED.md`.
 
 **Web, Android TV and Tizen have not been told of it.** Tom chose to push first and tell them later (2026-12-22). Web and Android TV are linked to `dist` and do not compile until they pass the list; Tizen has its own copy. Tell each when its session next runs. Their calls: web `AlphabetIndex.tsx`, `useAlphabetIndex.ts`, `BooksScreen`, `LibraryScreen`, `MusicScreen`, `SearchScreen`, `viewerText.ts`; Android TV and Tizen `useAlphabetIndex.ts`, `LibraryScreen`, `MusicScreen`, `SearchScreen`. The phone was sent the changes the same day.
 
@@ -20,11 +28,13 @@ The change, every list `readonly string[] | undefined` and last, required so a f
 - `IGNORED_TITLE_WORDS` is deleted.
 
 Next, in order:
-1. Tell those three clients as each starts.
-2. Artwork by size, once Macha has fixed the sizes.
+1. Tell web, Android TV and Tizen as each starts; the coordinator will point them here.
+2. One contract test against a real node, from the cases in `CatalogueListApi.test.ts`, when Macha says one serves the routes.
+3. A view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-**Waiting on Macha:** the artwork sizes; whether an article may be elided ("l'") and whether accents fold when one is matched (asked 2026-12-22; core matches the first whole word, ignoring case only); and a node that serves the routes. When one does (the server release after 0.97.3), run one contract test against it from the cases in `CatalogueListApi.test.ts`. Until then field names may move.
-**Open questions:** none for Tom. Anything further, and any release, needs Tom's word.
+**Waiting on Macha:** a node with the list routes and the artwork sizes. Both ship together, after 0.97.3 and before 0.98.0. Nothing of the sizes is built there yet, so names may move.
+**Open questions:** none. A release needs Tom's own word.
+**Before rebuilding `dist`:** tell the phone (its request, 2026-12-22); a rebuild lands under whatever bundle it is building through the link.
 
 ---
 
@@ -113,10 +123,6 @@ Design (core's, built):
 - **Paged list:** a class handed its fetch function. It loads up to an index, holds `items`, `total` and whether it is complete, shares one load between concurrent callers, drops repeated ids, and restarts on `stale_cursor` a bounded number of times. Jumping to a letter is a new list with `title_from`, since a keyset cursor cannot jump by index.
 - **Media API** (`MachaMediaListApi`, handed a `CatalogueListApi`): mapped pages with names from `ancestors` and `references`; the home rails are three `sort=-added&limit=N` pages.
 - **Shard cache:** a class handed its source, in memory only. It fetches only changed ids, a bounded number at once, replaces a shard's items wholesale, and on `stale_shard` reads the list again, bounded. The filter ignores case and accents; the hits on screen are completed through `ids=`.
-
-## Artwork by size (asked 2026-12-22; waits on Macha's sizes)
-
-Tom, relayed by the phone and then the coordinator (not confirmed with Tom here): "Server should resize to say 4 common sizes for each image - the other clients can use this also." A grid card on the A85 is about 320 px wide and downloads the full-size poster today. Asked of core: a size-aware `artworkUrls()`. The client names the width it draws and gets the smallest server size that covers it, or the full size for a detail view. Settle the shape with Macha once its sizes are fixed; then tests from the spec, red first. Check then: whether a signed URL covers the size, and that the artwork cache in `MachaMediaApi`, keyed on the id alone, keeps sizes apart.
 
 ## Waiting on server 0.98.0
 
