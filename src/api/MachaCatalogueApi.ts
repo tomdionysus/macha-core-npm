@@ -24,6 +24,10 @@ import type {
   KeyframeStream,
   MediaSegment,
 } from './CatalogueApi.js';
+import {
+  CATALOGUE_LISTS_UNSUPPORTED_CODE, CATALOGUE_SHARD_COUNT, MAX_CATALOGUE_IDS, MAX_CATALOGUE_PAGE,
+  type CatalogueListApi, type CataloguePage, type CataloguePageQuery, type CatalogueShardItem, type CatalogueShardList, type CatalogueShardRef,
+} from './CatalogueListApi.js';
 import { machaHost } from '../runtime/host.js';
 
 interface ItemEnvelope {
@@ -117,7 +121,27 @@ function conversionFrom(body: unknown, response: Response): CatalogueConversion 
   };
 }
 
-export class MachaCatalogueApi implements CatalogueApi {
+/** The wire shard list, checked: every shard once, each with an id. */
+function shardListFrom(body: unknown): CatalogueShardList {
+  const invalid = () => new MachaApiError('Macha catalogue returned an invalid shard list.', 502, 'invalid_response');
+  const wire = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  if (typeof wire.root !== 'string' || !Array.isArray(wire.shards) || !Array.isArray(wire.articles)) throw invalid();
+  const shards = wire.shards.map((entry): CatalogueShardRef => {
+    const { index, id } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= CATALOGUE_SHARD_COUNT
+      || typeof id !== 'string' || id.length === 0) throw invalid();
+    return { index, id };
+  });
+  if (shards.length !== CATALOGUE_SHARD_COUNT || new Set(shards.map(({ index }) => index)).size !== CATALOGUE_SHARD_COUNT) throw invalid();
+  return { root: wire.root, shards, articles: wire.articles.filter((word): word is string => typeof word === 'string' && word.length > 0) };
+}
+
+/** A node older than sorted lists ignores what it does not know and answers its plain list. */
+function listsUnsupported(): MachaApiError {
+  return new MachaApiError('This Macha node is too old to sort or page the catalogue.', 501, CATALOGUE_LISTS_UNSUPPORTED_CODE);
+}
+
+export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
   private readonly baseUrl: string;
 
   constructor(
@@ -136,6 +160,41 @@ export class MachaCatalogueApi implements CatalogueApi {
     const suffix = query ? `?${query}` : '';
     const response = await this.getJson<ItemEnvelope>(`/api/v1/catalogue/items${suffix}`, signal);
     return this.items(response).map((item) => this.withAbsoluteArtworkUrls(item));
+  }
+
+  async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<CataloguePage> {
+    const params = queryString([
+      ['type', query.kind], ['sort', query.sort], ['title_prefix', query.titlePrefix], ['title_from', query.titleFrom],
+      ['limit', String(Math.min(query.limit, MAX_CATALOGUE_PAGE))], ['cursor', query.cursor],
+    ]);
+    const response = await this.getJson<ItemEnvelope & { total?: unknown; next_cursor?: unknown }>(`/api/v1/catalogue/items?${params}`, signal);
+    const items = this.items(response).map((item) => this.withAbsoluteArtworkUrls(item));
+    const { total, next_cursor: next } = response;
+    if (typeof total !== 'number') throw listsUnsupported();
+    return { items, total, ...(typeof next === 'string' && next ? { nextCursor: next } : {}) };
+  }
+
+  async itemsById(ids: readonly string[], signal?: AbortSignal): Promise<CatalogueItem[]> {
+    const items: CatalogueItem[] = [];
+    for (let start = 0; start < ids.length; start += MAX_CATALOGUE_IDS) {
+      const batch = ids.slice(start, start + MAX_CATALOGUE_IDS);
+      // The limit is for a node that ignores `ids`: it answers this many
+      // items, not the whole catalogue, before it is found out below.
+      const params = queryString([['ids', batch.join(',')], ['limit', String(batch.length)]]);
+      const answered = this.items(await this.getJson<ItemEnvelope>(`/api/v1/catalogue/items?${params}`, signal));
+      const asked = new Set(batch);
+      if (answered.some(({ id }) => !asked.has(id))) throw listsUnsupported();
+      items.push(...answered.map((item) => this.withAbsoluteArtworkUrls(item)));
+    }
+    return items;
+  }
+
+  async shards(signal?: AbortSignal): Promise<CatalogueShardList> {
+    return shardListFrom(await this.getJson<unknown>('/api/v1/catalogue/shards', signal));
+  }
+
+  async shard(id: string, signal?: AbortSignal): Promise<CatalogueShardItem[]> {
+    return this.items(await this.getJson<unknown>(`/api/v1/catalogue/shards/${encodeURIComponent(id)}`, signal));
   }
 
   async get(id: string, signal?: AbortSignal): Promise<CatalogueItem> {

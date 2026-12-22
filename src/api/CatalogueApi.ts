@@ -31,6 +31,22 @@ export interface CatalogueArtwork {
   url?: string;
 }
 
+/** An item above this one, by name, so a list needs no second list to say whose it is. */
+export interface CatalogueAncestor {
+  id: string;
+  kind: CatalogueKind;
+  title: string;
+  /** Absent when unknown. */
+  year?: number;
+}
+
+/** An author or a series a book names. */
+export interface CatalogueReference {
+  id: string;
+  kind: CatalogueKind;
+  title: string;
+}
+
 /** Exact JSON shape exposed by Macha's catalogue API. */
 export interface CatalogueItem {
   id: string;
@@ -74,6 +90,12 @@ export interface CatalogueItem {
   publisher?: string | null;
   /** The date as given: a plain date from a file, or free text from a provider ("September 2005"). Never parse it as ISO. */
   published?: string | null;
+  /** Nearest first: a track's album, then its artist. From a node with sorted lists (`CatalogueListApi`); absent from an older one. */
+  ancestors?: CatalogueAncestor[];
+  /** A book's authors and series, by name. As `ancestors`. */
+  references?: CatalogueReference[];
+  /** When the item was first added. As `ancestors`. */
+  added_ns?: number;
 }
 
 export interface CatalogueStatus {

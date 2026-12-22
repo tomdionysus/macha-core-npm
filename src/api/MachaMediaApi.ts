@@ -1,21 +1,15 @@
-import type { ArtworkSource, CatalogueApi, CatalogueArtwork, CatalogueItem } from './CatalogueApi.js';
-import { availabilityMembers } from './availability.js';
+import type { ArtworkSource, CatalogueApi, CatalogueItem } from './CatalogueApi.js';
 import type { MediaApi } from './MediaApi.js';
 import type {
   AlbumDetails,
   ArtistDetails,
-  Artwork,
   ArtworkRef,
   AuthorDetails,
-  BookContext,
   BookSeriesDetails,
-  Episode,
   LibraryHome,
   MediaDetails,
   MediaSummary,
-  MusicHierarchyContext,
   SeasonDetails,
-  SeasonSummary,
   ShowDetails,
 } from '../types.js';
 import { createClientLogger } from '../diagnostics/ClientLog.js';
@@ -24,6 +18,7 @@ import { abortError } from '../errors.js';
 import { DEFAULT_SEARCH_CATEGORIES, SEARCH_CATEGORIES } from '../searchCategories.js';
 import type { MediaSearchOptions } from './MediaApi.js';
 import { isSearchable, searchTerms } from '../searchTerms.js';
+import { albumSummary, bookSummary, episodeSummary, mediaSummary, musicContext, searchHit, seasonSummary, trackSummary } from './mediaMapping.js';
 import { orderBooksByPublication, orderBooksInSeries } from './books.js';
 
 /** How many hits a search returns. */
@@ -110,10 +105,6 @@ function bookReferences(items: readonly CatalogueItem[]): string[] {
     .flatMap((item) => [...(item.author_ids ?? []), ...(item.series ?? []).map((entry) => entry.series_id)]);
 }
 
-function optionalNumber(value: number | null): number | undefined {
-  return value ?? undefined;
-}
-
 export class MachaMediaApi implements MediaApi {
   private readonly artworkCache = new Map<string, Blob>();
   private readonly artworkRequests = new Map<string, Promise<Blob>>();
@@ -141,15 +132,15 @@ export class MachaMediaApi implements MediaApi {
   }
 
   async movies(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('movie', undefined, signal)).map((item) => this.media(item));
+    return (await this.catalogue.list('movie', undefined, signal)).map((item) => mediaSummary(item));
   }
 
   async shows(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('show', undefined, signal)).map((item) => this.media(item));
+    return (await this.catalogue.list('show', undefined, signal)).map((item) => mediaSummary(item));
   }
 
   async artists(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('artist', undefined, signal)).map((item) => this.media(item));
+    return (await this.catalogue.list('artist', undefined, signal)).map((item) => mediaSummary(item));
   }
 
   /**
@@ -163,7 +154,7 @@ export class MachaMediaApi implements MediaApi {
     ]);
     if (signal?.aborted) throw abortReason(signal);
     const known = new Map(artists.map((item) => [item.id, item]));
-    return albums.map((item) => this.album(item, known));
+    return albums.map((item) => albumSummary(item, known));
   }
 
   /**
@@ -181,7 +172,7 @@ export class MachaMediaApi implements MediaApi {
     ]);
     if (signal?.aborted) throw abortReason(signal);
     const known = new Map([...albums, ...artists].map((item) => [item.id, item]));
-    return tracks.map((item) => this.track(item, known));
+    return tracks.map((item) => trackSummary(item, known));
   }
 
   /**
@@ -197,16 +188,16 @@ export class MachaMediaApi implements MediaApi {
     ]);
     if (signal?.aborted) throw abortReason(signal);
     const known = new Map([...authors, ...series].map((item) => [item.id, item]));
-    return books.map((item) => this.book(item, known));
+    return books.map((item) => bookSummary(item, known));
   }
 
   async authors(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('author', undefined, signal)).map((item) => this.media(item));
+    return (await this.catalogue.list('author', undefined, signal)).map((item) => mediaSummary(item));
   }
 
   /** Every book series (kind `series`; a TV series is a `show`). */
   async bookSeries(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('series', undefined, signal)).map((item) => this.media(item));
+    return (await this.catalogue.list('series', undefined, signal)).map((item) => mediaSummary(item));
   }
 
   async details(id: string, signal?: AbortSignal): Promise<MediaDetails> {
@@ -215,10 +206,10 @@ export class MachaMediaApi implements MediaApi {
     if (item.kind === 'show') {
       const seasonItems = await this.catalogue.list('season', item.id, signal);
       const seasons = seasonItems
-        .map((seasonItem) => this.seasonSummary(seasonItem, item.id))
+        .map((seasonItem) => seasonSummary(seasonItem, item.id))
         .sort((a, b) => a.seasonNumber - b.seasonNumber);
       return {
-        ...this.media(item),
+        ...mediaSummary(item),
         kind: 'show',
         seasons,
       } as ShowDetails;
@@ -230,10 +221,10 @@ export class MachaMediaApi implements MediaApi {
         this.catalogue.list('episode', item.id, signal),
       ]);
       const episodes = episodeItems
-        .map((episode) => this.episode(episode, item, show))
+        .map((episode) => episodeSummary(episode, item, show))
         .sort((a, b) => a.episodeNumber - b.episodeNumber);
       return {
-        ...this.seasonSummary(item, show.id),
+        ...seasonSummary(item, show.id),
         episodes,
       } as SeasonDetails;
     }
@@ -241,15 +232,15 @@ export class MachaMediaApi implements MediaApi {
     if (item.kind === 'episode') {
       const season = await this.catalogue.get(this.parentId(item), signal);
       const show = await this.catalogue.get(this.parentId(season), signal);
-      return this.episode(item, season, show);
+      return episodeSummary(item, season, show);
     }
 
     if (item.kind === 'artist') {
       const albums = (await this.catalogue.list('album', item.id, signal))
-        .map((album) => ({ ...this.media(album), musicContext: this.musicContext(album, item) }))
+        .map((album) => ({ ...mediaSummary(album), musicContext: musicContext(album, item) }))
         .sort((a, b) => (a.year ?? Number.MAX_SAFE_INTEGER) - (b.year ?? Number.MAX_SAFE_INTEGER) || a.title.localeCompare(b.title));
       return {
-        ...this.media(item),
+        ...mediaSummary(item),
         kind: 'artist',
         albums,
       } as ArtistDetails;
@@ -261,10 +252,10 @@ export class MachaMediaApi implements MediaApi {
         item.parent_id ? this.catalogue.get(item.parent_id, signal).catch(() => undefined) : undefined,
       ]);
       if (signal?.aborted) throw abortReason(signal);
-      const context = this.musicContext(item, artist);
-      const album = { ...this.media(item), musicContext: context };
+      const context = musicContext(item, artist);
+      const album = { ...mediaSummary(item), musicContext: context };
       const tracks = trackItems
-        .map((track) => ({ ...this.media(track), musicContext: context }))
+        .map((track) => ({ ...mediaSummary(track), musicContext: context }))
         .sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
       return {
         ...album,
@@ -276,7 +267,7 @@ export class MachaMediaApi implements MediaApi {
     if (item.kind === 'book') {
       const known = new Map<string, CatalogueItem>();
       await this.loadAncestors(known, bookReferences([item]), signal);
-      return this.book(item, known);
+      return bookSummary(item, known);
     }
 
     if (item.kind === 'author' || item.kind === 'series') {
@@ -284,14 +275,14 @@ export class MachaMediaApi implements MediaApi {
       const bookItems = await this.catalogue.list('book', undefined, signal, filter);
       const known = new Map<string, CatalogueItem>([[item.id, item]]);
       await this.loadAncestors(known, bookReferences(bookItems), signal);
-      const books = bookItems.map((book) => this.book(book, known));
+      const books = bookItems.map((book) => bookSummary(book, known));
       if (item.kind === 'author') {
-        return { ...this.media(item), kind: 'author', books: orderBooksByPublication(books) } as AuthorDetails;
+        return { ...mediaSummary(item), kind: 'author', books: orderBooksByPublication(books) } as AuthorDetails;
       }
-      return { ...this.media(item), kind: 'series', books: orderBooksInSeries(books, item.id) } as BookSeriesDetails;
+      return { ...mediaSummary(item), kind: 'series', books: orderBooksInSeries(books, item.id) } as BookSeriesDetails;
     }
 
-    return this.media(item);
+    return mediaSummary(item);
   }
 
   /**
@@ -335,7 +326,7 @@ export class MachaMediaApi implements MediaApi {
       .filter((item) => item.kind === 'episode' || item.kind === 'track')
       .map((item) => (item.parent_id ? known.get(item.parent_id)?.parent_id : undefined));
     await this.loadAncestors(known, [...grandparents, ...bookReferences(hits)], signal);
-    return hits.map((item) => this.searchHit(item, known));
+    return hits.map((item) => searchHit(item, known));
   }
 
   artworkUrls(ref: ArtworkRef): ArtworkSource[] {
@@ -427,25 +418,6 @@ export class MachaMediaApi implements MediaApi {
     this.artworkCache.delete(ref.id);
   }
 
-  /**
-   * The single producer of episodes. The wire item carries only its season's
-   * `parent_id`, so the series/season ancestry that Continue Watching cards
-   * and the player heading render is resolved here, never by callers.
-   */
-  private episode(item: CatalogueItem, season: CatalogueItem, show: CatalogueItem): Episode {
-    const seasonNumber = season.season_number ?? 0;
-    return {
-      ...this.media(item),
-      kind: 'episode',
-      seasonNumber: item.season_number ?? seasonNumber,
-      episodeNumber: item.episode_number ?? 0,
-      playbackContext: {
-        series: { id: show.id, title: show.title },
-        season: { id: season.id, title: season.title, seasonNumber },
-      },
-    };
-  }
-
   private async loadAncestors(
     known: Map<string, CatalogueItem>,
     ids: readonly (string | null | undefined)[],
@@ -459,136 +431,8 @@ export class MachaMediaApi implements MediaApi {
     }
   }
 
-  private searchHit(item: CatalogueItem, known: ReadonlyMap<string, CatalogueItem>): MediaSummary {
-    const parent = item.parent_id ? known.get(item.parent_id) : undefined;
-    if (item.kind === 'episode' && parent?.kind === 'season') {
-      const show = parent.parent_id ? known.get(parent.parent_id) : undefined;
-      if (show?.kind !== 'show') return this.media(item);
-      return this.episode(item, parent, show);
-    }
-    if (item.kind === 'season' && parent?.kind === 'show') {
-      const season = this.seasonSummary(item, parent.id);
-      return {
-        ...season,
-        playbackContext: {
-          series: { id: parent.id, title: parent.title },
-          season: { id: season.id, title: season.title, seasonNumber: season.seasonNumber },
-        },
-      };
-    }
-    if (item.kind === 'album') return this.album(item, known);
-    if (item.kind === 'track') return this.track(item, known);
-    if (item.kind === 'book') return this.book(item, known);
-    return this.media(item);
-  }
-
-  /** A book with its `bookContext`, naming each author and series `known` holds. */
-  private book(item: CatalogueItem, known: ReadonlyMap<string, CatalogueItem>): MediaSummary {
-    const name = (id: string, kind: 'author' | 'series') => {
-      const found = known.get(id);
-      return found?.kind === kind ? { title: found.title } : {};
-    };
-    const text = (value: string | null | undefined) => (value ? { value } : undefined);
-    const language = text(item.language);
-    const publisher = text(item.publisher);
-    const published = text(item.published);
-    const isbn13 = text(item.external_ids.isbn13);
-    const bookContext: BookContext = {
-      authors: (item.author_ids ?? []).map((id) => ({ id, ...name(id, 'author') })),
-      series: (item.series ?? []).map((entry) => ({
-        id: entry.series_id,
-        ...name(entry.series_id, 'series'),
-        index: typeof entry.index === 'number' && Number.isFinite(entry.index) ? entry.index : null,
-      })),
-      ...(language ? { language: language.value } : {}),
-      ...(publisher ? { publisher: publisher.value } : {}),
-      ...(published ? { published: published.value } : {}),
-      ...(isbn13 ? { isbn13: isbn13.value } : {}),
-    };
-    return { ...this.media(item), bookContext };
-  }
-
-  /** An album naming its artist, where the artist is known. */
-  private album(item: CatalogueItem, known: ReadonlyMap<string, CatalogueItem>): MediaSummary {
-    const artist = item.parent_id ? known.get(item.parent_id) : undefined;
-    if (artist?.kind !== 'artist') return this.media(item);
-    return { ...this.media(item), musicContext: this.musicContext(item, artist) };
-  }
-
-  private track(item: CatalogueItem, known: ReadonlyMap<string, CatalogueItem>): MediaSummary {
-    const album = item.parent_id ? known.get(item.parent_id) : undefined;
-    if (album?.kind !== 'album') return this.media(item);
-    const artist = album.parent_id ? known.get(album.parent_id) : undefined;
-    return { ...this.media(item), musicContext: this.musicContext(album, artist?.kind === 'artist' ? artist : undefined) };
-  }
-
-  /** The album's own poster, for a track that carries no artwork of its own. */
-  private musicContext(album: CatalogueItem, artist: CatalogueItem | undefined): MusicHierarchyContext {
-    const artwork = this.mapArtwork(album.effective_artwork ?? album.artwork);
-    return {
-      album: { id: album.id, title: album.title, year: optionalNumber(album.year) },
-      artist: artist ? { id: artist.id, title: artist.title } : undefined,
-      artwork: artwork?.poster ?? artwork?.thumbnail,
-    };
-  }
-
   private parentId(item: CatalogueItem): string {
     if (!item.parent_id) throw new Error(`Catalogue ${item.kind} ${item.id} has no parent.`);
     return item.parent_id;
-  }
-
-  private seasonSummary(item: CatalogueItem, showId: string): SeasonSummary {
-    const media = this.media(item);
-    const seasonNumber = item.season_number ?? 0;
-    return {
-      ...media,
-      kind: 'season',
-      showId,
-      seasonNumber,
-      title: item.title,
-    };
-  }
-
-  private media(item: CatalogueItem): MediaSummary {
-    return {
-      id: item.id,
-      kind: item.kind,
-      title: item.title,
-      year: optionalNumber(item.year),
-      synopsis: item.synopsis || undefined,
-      artwork: this.mapArtwork(item.effective_artwork ?? item.artwork),
-      parentId: item.parent_id ?? undefined,
-      seasonNumber: optionalNumber(item.season_number),
-      episodeNumber: optionalNumber(item.episode_number),
-      discNumber: optionalNumber(item.disc_number),
-      trackNumber: optionalNumber(item.track_number),
-      mediaIds: [...item.media_ids],
-      catalogueUpdatedNs: item.updated_ns,
-      // Placeholder until Macha exposes a full date from the metadata provider.
-      releaseDate: undefined,
-      ...this.availability(item),
-    };
-  }
-
-  private availability(item: CatalogueItem): Pick<MediaSummary, 'availability' | 'availabilityMembers'> {
-    const members = availabilityMembers(item.availability_members);
-    return {
-      ...(typeof item.availability === 'string' && item.availability ? { availability: item.availability } : {}),
-      ...(members ? { availabilityMembers: members } : {}),
-    };
-  }
-
-  private mapArtwork(items: CatalogueArtwork[]): Artwork | undefined {
-    if (items.length === 0) return undefined;
-    const byRole = (roles: string[]): ArtworkRef | undefined => {
-      const item = items.find((candidate) => roles.includes(candidate.role));
-      return item ? { id: item.id, mimeType: item.mime_type, url: item.url } : undefined;
-    };
-    const result: Artwork = {
-      poster: byRole(['poster', 'cover']),
-      backdrop: byRole(['backdrop', 'background', 'fanart']),
-      thumbnail: byRole(['still', 'thumbnail', 'thumb']),
-    };
-    return result.poster || result.backdrop || result.thumbnail ? result : undefined;
   }
 }

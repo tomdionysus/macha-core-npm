@@ -3,6 +3,7 @@ import { ClusterPlaybackFactsApi } from '../api/ClusterPlaybackFactsApi.js';
 import type { PlaybackFactsApi } from '../api/PlaybackFactsApi.js';
 import type { AcquisitionApi } from '../api/AcquisitionApi.js';
 import type { CatalogueApi } from '../api/CatalogueApi.js';
+import { CatalogueShardCache } from '../api/CatalogueShardCache.js';
 import type { ClusterStatusApi } from '../api/ClusterStatusApi.js';
 import { ClusterStatusRouter } from '../api/ClusterStatusRouter.js';
 import { ClusterCatalogueApi } from '../api/ClusterCatalogueApi.js';
@@ -11,6 +12,7 @@ import { ClusterUsersApi } from '../api/ClusterUsersApi.js';
 import type { UsersApi } from '../api/UsersApi.js';
 import type { ManageApi } from '../api/ManageApi.js';
 import { MachaMediaApi } from '../api/MachaMediaApi.js';
+import { MachaMediaListApi } from '../api/MachaMediaListApi.js';
 import type { MediaApi } from '../api/MediaApi.js';
 import type { ServerApi } from '../api/MachaServerApi.js';
 import { ClusterServerApi } from '../api/ClusterServerApi.js';
@@ -28,6 +30,10 @@ export interface MachaServices {
   manageApi: ManageApi;
   usersApi: UsersApi;
   mediaApi: MediaApi;
+  /** Sorted pages of the library. Refused with `CATALOGUE_LISTS_UNSUPPORTED_CODE` until a node has the routes. */
+  mediaListApi: MachaMediaListApi;
+  /** Finds text anywhere in a title. Reads nothing until refreshed. */
+  catalogueShards: CatalogueShardCache;
   playbackResolver: PlaybackResolver;
   serverApi: ServerApi;
   clusterStatusApi: ClusterStatusApi;
@@ -70,6 +76,8 @@ export function createMachaServices(options: MachaServicesOptions): MachaService
     manageApi: new ClusterManageApi(endpointRouter, auth),
     usersApi: new ClusterUsersApi(endpointRouter, auth),
     mediaApi: apiOverride ?? new MachaMediaApi(catalogueApi),
+    mediaListApi: new MachaMediaListApi(catalogueApi),
+    catalogueShards: new CatalogueShardCache(catalogueApi),
     playbackResolver: playbackOverride ?? new ClusterPlaybackResolver(endpointRouter, auth),
     serverApi: new ClusterServerApi(endpointRouter, auth),
     clusterStatusApi: new ClusterStatusRouter(endpointRouter, auth),

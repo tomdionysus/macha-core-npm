@@ -4,6 +4,22 @@ Open work for `@machafoundation/core`, rationalised 2026-12-02. Read [HANDOVER.m
 
 Each item says who it waits on. "Tom" means a decision, "core" means core builds it, and a client or the server means evidence or a contract has to come from there first.
 
+## Resume here (2026-12-22)
+
+**In progress:** the paged catalogue API (*Sorted, paged catalogue lists*, below). All of it is uncommitted.
+
+- **Calls:** `CatalogueListApi` (interface), implemented by `MachaCatalogueApi` and `ClusterCatalogueApi`.
+- **Paged list and media pages:** `PagedList`; `MachaMediaListApi` (`page`, `byId`, `newest`), in `MachaServices` as `mediaListApi`. The pure mapping moved out of `MachaMediaApi` into `mediaMapping.ts`.
+- **Shard cache and in-title filter:** `CatalogueShardCache` (`refresh`, `find`, `articles`), in `MachaServices` as `catalogueShards`.
+- Every test seen red first; 32 guards broken one by one, each caught, four of them only after a missing test was added. Gate, 2026-12-22: 1572 tests in 89 files, typecheck, `lint:platform`, build and `dist:check`. The four clients link to that `dist`; nothing they use was changed or removed.
+
+Next, in order:
+1. The articles hard cut, on its own, tests red first. It removes `IGNORED_TITLE_WORDS` and breaks all four clients' compile, so tell them before building `dist`.
+2. Artwork by size, once Macha has fixed the sizes.
+
+**Tested against fakes only.** No node serves the routes, so field names may still move. When one does (the server release after 0.97.3), run one contract test against it from the same cases as `CatalogueListApi.test.ts`. Macha announces the final shape to core and every client before that release.
+**Open questions:** none for Tom. Tom said to commit and push this to `develop` (2026-12-22); no release.
+
 ---
 
 ## Where things stand
@@ -36,7 +52,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 - **Show the node names the server sends.**
 - **Ebooks and deploying are the server's.** Core does neither. Core relays Tom's word and never deploys.
 - **Hard cuts while private**: no deprecation shims. Rebuild the clients instead.
-- **Leading articles only** ("the", "an", "a") are dropped, and only at the start of a search.
+- **Leading articles only** are dropped, and only at the start of a search. The words are "the", "an" and "a" in the code today; the server's admin-set list replaces them (Tom, 2026-12-22, see *Sorted, paged catalogue lists*).
 - **No facts: retry, bounded, then decide without them.**
 - **The session check on a timer** is the one exception to "never on a timer", because it cancels and cleans up.
 - **An import's source stays by default on clear** (2026-11-01, external sources): core sends no `remove_source`.
@@ -63,6 +79,38 @@ Gated checks, each status checked before committing: `npm run typecheck`, `npm r
 ## Waiting on Tom
 
 Nothing open.
+
+## Sorted, paged catalogue lists (asked 2026-12-22; in progress)
+
+The phone found media lists slow and freezing: `MachaMediaApi` lists whole kinds (`albums()` also lists artists, `tracks()` lists tracks, albums and artists, `home()` lists every film, show, album and artist). The server's design is in its `TODO/ACTIVE.md` (2026-12-22), to land after 0.97.3 and before 0.98.0. Macha answered core's questions the same day: field names are settled unless its red tests force a change. **No node serves any of this yet**, so nothing here can be checked live.
+
+The contract:
+- **List:** `GET catalogue/items?type=&sort=title|year|added` (leading `-` for descending) `&title_prefix=&title_from=&limit=&cursor=`, answering `total` and `next_cursor`. `title_from` starts a title-sorted list at a title (the A-Z strip); any other sort is `400 bad_query`. `limit` at most 1000, `title_prefix` 256 bytes.
+- **By id:** `GET catalogue/items?ids=a,b`, up to 100, full entries in the order asked, an unknown id left out.
+- **Names:** `ancestors: [{id, kind, title, year}]`, nearest first, at most 4; a book's authors and series as `references: [{id, kind, title}]`. A track's `effective_artwork` already falls back to its album's.
+- **Shards:** `GET catalogue/shards` gives `root`, 64 `{index, id}` and `articles`, to a `media_viewer`. `GET catalogue/shards/<id>` (SHA-256, immutable) gives entries without availability or artwork URLs, with `added_ns`. A superseded id is `404 stale_shard`: read the list again.
+- **Order:** `sort_title` less a leading article, ICU, numeric; no year goes last both ways; ties by `sort_title`, then id.
+- **Cursors:** `400 stale_cursor` (another ICU version) restarts the list; `400 bad_cursor` is an error.
+- **Size** (Macha, live-a, 2026-12-22): 12,456 items, 16.9 MB of JSON, 3.4 MB gzipped.
+- An older node pages by id and sends no `total`; core reads that as too old and asks the next.
+
+Decided:
+- **In-title filter** (Tom, via Macha, 2026-12-22): "anywhere in the title", run by core over its cached shards. The server has no contains filter.
+- **Articles** (Tom, asked here, 2026-12-22): the server's admin-set list replaces `IGNORED_TITLE_WORDS` everywhere: in-memory order, the A-Z key and the leading word dropped from a search. The fixed list is deleted; with no list read, or a server without one, no words are skipped.
+- **Additive first** (core, 2026-12-22): `movies()`, `home()` and the rest stay until a node serves the routes and the clients have switched, because the clients link to core's `dist` and no node serves the routes yet.
+- **Interfaces of their own** (core, 2026-12-22): `CatalogueListApi` and `MachaMediaListApi`, rather than more methods on `CatalogueApi` and `MediaApi`. The clients' typed fakes keep compiling, and a consumer depends only on what it uses.
+- **`stale_cursor` and `bad_cursor` pass to another node first, uncharged** (core, 2026-12-22): in a rolling upgrade another node may still accept the cursor. If none does, the most useful refusal is thrown, stale first.
+- **How:** tests from the spec, each seen red first; bounded readers; a deadline on every call; transport and clock handed in; no release without Tom's yes.
+
+Design (core's, built):
+- **Cluster:** the page and shard calls walk with `router.find`. A node with no `total`, a 404 for the route, or `404 stale_shard` is passed over uncharged; a typed error if no node can answer.
+- **Paged list:** a class handed its fetch function. It loads up to an index, holds `items`, `total` and whether it is complete, shares one load between concurrent callers, drops repeated ids, and restarts on `stale_cursor` a bounded number of times. Jumping to a letter is a new list with `title_from`, since a keyset cursor cannot jump by index.
+- **Media API** (`MachaMediaListApi`, handed a `CatalogueListApi`): mapped pages with names from `ancestors` and `references`; the home rails are three `sort=-added&limit=N` pages.
+- **Shard cache:** a class handed its source, in memory only. It fetches only changed ids, a bounded number at once, replaces a shard's items wholesale, and on `stale_shard` reads the list again, bounded. The filter ignores case and accents; the hits on screen are completed through `ids=`.
+
+## Artwork by size (asked 2026-12-22; waits on Macha's sizes)
+
+Tom, relayed by the phone and then the coordinator (not confirmed with Tom here): "Server should resize to say 4 common sizes for each image - the other clients can use this also." A grid card on the A85 is about 320 px wide and downloads the full-size poster today. Asked of core: a size-aware `artworkUrls()`. The client names the width it draws and gets the smallest server size that covers it, or the full size for a detail view. Settle the shape with Macha once its sizes are fixed; then tests from the spec, red first. Check then: whether a signed URL covers the size, and that the artwork cache in `MachaMediaApi`, keyed on the id alone, keeps sizes apart.
 
 ## Waiting on server 0.98.0
 

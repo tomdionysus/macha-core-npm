@@ -19,8 +19,13 @@ import type {
   MediaSegment,
 } from './CatalogueApi.js';
 import { MachaApiError, MachaCatalogueApi } from './MachaCatalogueApi.js';
+import {
+  CATALOGUE_LISTS_UNSUPPORTED_CODE, STALE_CURSOR_CODE, STALE_SHARD_CODE,
+  type CatalogueListApi, type CataloguePage, type CataloguePageQuery, type CatalogueShardItem, type CatalogueShardList,
+} from './CatalogueListApi.js';
 import type { EndpointRegistry, MachaEndpoint } from '../cluster/EndpointRegistry.js';
 import { ClusterEndpointRouter } from '../cluster/endpointRouting.js';
+import { noEndpointError } from '../cluster/endpointFailure.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
 import { abortError } from '../errors.js';
 import { CONVERSION_UNAVAILABLE_CODE } from './books.js';
@@ -51,8 +56,20 @@ function passesConversion(error: unknown): error is MachaApiError {
     && (error.status === 404 || (error.status === 503 && error.code === CONVERSION_UNAVAILABLE_CODE));
 }
 
+/**
+ * How much a refusal of a sorted list says, or 0 when it ends the walk. A
+ * stale cursor or shard says most, because the caller can start again from
+ * it; the others say only that this node is older than the routes or than
+ * the cursor.
+ */
+function listRefusalWeight(error: MachaApiError): number {
+  if (error.code === STALE_CURSOR_CODE || error.code === STALE_SHARD_CODE) return 3;
+  if (error.code === 'bad_cursor') return 2;
+  return error.code === CATALOGUE_LISTS_UNSUPPORTED_CODE || error.status === 404 ? 1 : 0;
+}
+
 /** Safe catalogue reads fail over; mutations deliberately execute once. */
-export class ClusterCatalogueApi implements CatalogueApi {
+export class ClusterCatalogueApi implements CatalogueApi, CatalogueListApi {
   private readonly apis = new Map<string, MachaCatalogueApi>();
   private readonly mediaProfiles = new Map<string, CatalogueMediaProfile>();
   /** `null` is a container with no byte index, remembered; see `keyframes`. */
@@ -88,6 +105,22 @@ export class ClusterCatalogueApi implements CatalogueApi {
 
   list(kind?: CatalogueKind, parent?: string, signal?: AbortSignal, filter?: CatalogueReferenceFilter): Promise<CatalogueItem[]> {
     return this.read((api) => api.list(kind, parent, signal, filter), signal);
+  }
+
+  page(query: CataloguePageQuery, signal?: AbortSignal): Promise<CataloguePage> {
+    return this.readList((api) => api.page(query, signal), signal);
+  }
+
+  itemsById(ids: readonly string[], signal?: AbortSignal): Promise<CatalogueItem[]> {
+    return this.readList((api) => api.itemsById(ids, signal), signal);
+  }
+
+  shards(signal?: AbortSignal): Promise<CatalogueShardList> {
+    return this.readList((api) => api.shards(signal), signal);
+  }
+
+  shard(id: string, signal?: AbortSignal): Promise<CatalogueShardItem[]> {
+    return this.readList((api) => api.shard(id, signal), signal);
   }
 
   get(id: string, signal?: AbortSignal): Promise<CatalogueItem> {
@@ -339,6 +372,27 @@ export class ClusterCatalogueApi implements CatalogueApi {
     // The signal reaches the router as well as the operation: it must cancel
     // the walk over remaining candidates, not merely the attempt in flight.
     return this.router.request((endpoint) => operation(this.api(endpoint), endpoint), signal);
+  }
+
+  /**
+   * From the first node that can answer. During a rolling upgrade one node may
+   * predate the routes, or sort by another ICU version than the node that made
+   * the cursor; either is passed over uncharged, being no fault of its health.
+   */
+  private async readList<T>(operation: (api: MachaCatalogueApi) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    let refusal: MachaApiError | undefined;
+    const found = await this.router.find(async (endpoint) => {
+      try {
+        return { value: await operation(this.api(endpoint)) };
+      } catch (error) {
+        const weight = error instanceof MachaApiError ? listRefusalWeight(error) : 0;
+        if (weight === 0) throw error;
+        if (!refusal || weight > listRefusalWeight(refusal)) refusal = error as MachaApiError;
+        return undefined;
+      }
+    }, signal);
+    if (found) return found.value;
+    throw refusal ?? noEndpointError(this.router.registry);
   }
 
   private async readArtwork(id: string, signal?: AbortSignal): Promise<Blob> {
