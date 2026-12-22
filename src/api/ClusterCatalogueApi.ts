@@ -65,7 +65,7 @@ function passesConversion(error: unknown): error is MachaApiError {
 function listRefusalWeight(error: MachaApiError): number {
   if (error.code === STALE_CURSOR_CODE || error.code === STALE_SHARD_CODE) return 3;
   if (error.code === 'bad_cursor') return 2;
-  return error.code === CATALOGUE_LISTS_UNSUPPORTED_CODE || error.status === 404 ? 1 : 0;
+  return error.code === CATALOGUE_LISTS_UNSUPPORTED_CODE ? 1 : 0;
 }
 
 /** Safe catalogue reads fail over; mutations deliberately execute once. */

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CatalogueKind } from './CatalogueApi.js';
-import type { CatalogueShardItem } from './CatalogueListApi.js';
-import { CatalogueShardCache } from './CatalogueShardCache.js';
+import type { CatalogueShardItem, CatalogueSort } from './CatalogueListApi.js';
+import { CatalogueShardCache, type CatalogueShardStore } from './CatalogueShardCache.js';
 import { MachaApiError } from './MachaCatalogueApi.js';
 
 function item(id: string, title: string, kind: CatalogueKind = 'movie'): CatalogueShardItem {
@@ -118,5 +118,95 @@ describe('CatalogueShardCache', () => {
     expect(shards).toHaveBeenCalledTimes(1);
     expect(shard).toHaveBeenCalledTimes(64);
     expect(most).toBe(4);
+  });
+
+  it('orders hits by the sort asked, an unknown year last both ways', async () => {
+    const { cache } = catalogue({
+      a: [{ ...item('4', 'Delta'), year: 1990 }, { ...item('2', 'Alpha'), added_ns: 1 }],
+      b: [{ ...item('3', 'Gamma'), year: 1980, added_ns: 2 }, { ...item('1', 'Beta'), year: 1990, added_ns: 3 }],
+    });
+    await cache.refresh();
+    const by = (sort: CatalogueSort) => titles(cache.find('movie', '', sort));
+    expect(by('title')).toEqual(['Alpha', 'Beta', 'Delta', 'Gamma']);
+    expect(by('-title')).toEqual(['Gamma', 'Delta', 'Beta', 'Alpha']);
+    expect(by('year')).toEqual(['Gamma', 'Beta', 'Delta', 'Alpha']);
+    expect(by('-year')).toEqual(['Beta', 'Delta', 'Gamma', 'Alpha']);
+    expect(by('added')).toEqual(['Alpha', 'Gamma', 'Beta', 'Delta']);
+    expect(by('-added')).toEqual(['Beta', 'Gamma', 'Alpha', 'Delta']);
+  });
+
+  it('tells every caller how many shards are left, of how many', async () => {
+    const { cache, state } = catalogue({ a: [item('1', 'Alien')], b: [item('2', 'Brazil')] });
+    const first: number[][] = [];
+    const second: number[][] = [];
+    await Promise.all([
+      cache.refresh((left, total) => first.push([left, total])),
+      cache.refresh((left, total) => second.push([left, total])),
+    ]);
+    expect(first).toEqual([[2, 2], [1, 2], [0, 2]]);
+    expect(second).toEqual(first);
+    state.content.a2 = [];
+    state.ids = ['a2', 'b'];
+    const change: number[][] = [];
+    await cache.refresh((left, total) => change.push([left, total]));
+    expect(change).toEqual([[1, 2], [0, 2]]);
+    expect(first).toHaveLength(3);
+  });
+});
+
+describe('CatalogueShardCache with a store', () => {
+  function memory(): CatalogueShardStore & { held: Map<string, readonly CatalogueShardItem[]> } {
+    const held = new Map<string, readonly CatalogueShardItem[]>();
+    return {
+      held,
+      read: async (id) => held.get(id),
+      write: async (id, items) => { held.set(id, items); },
+      keep: async (ids) => { for (const id of [...held.keys()]) if (!ids.includes(id)) held.delete(id); },
+    };
+  }
+
+  it('reads from a node only what the store does not hold, and drops what was superseded', async () => {
+    const { state, shards, shard } = catalogue({ a: [item('1', 'Alien')], b: [item('2', 'Brazil')] });
+    const store = memory();
+    await new CatalogueShardCache({ shards, shard }, store).refresh();
+    expect([...store.held.keys()].sort()).toEqual(['a', 'b']);
+
+    shard.mockClear();
+    state.content.a2 = [item('1', 'Aliens')];
+    state.ids = ['a2', 'b'];
+    const restarted = new CatalogueShardCache({ shards, shard }, store);
+    await restarted.refresh();
+    expect(shard.mock.calls.map(([id]) => id)).toEqual(['a2']);
+    expect(titles(restarted.find('movie', ''))).toEqual(['Aliens', 'Brazil']);
+    expect([...store.held.keys()].sort()).toEqual(['a2', 'b']);
+  });
+
+  it('works on when every call of the store fails', async () => {
+    const { shards, shard } = catalogue({ a: [item('1', 'Alien')] });
+    const fail = async (): Promise<never> => { throw new Error('disk'); };
+    const cache = new CatalogueShardCache({ shards, shard }, { read: fail, write: fail, keep: fail });
+    await cache.refresh();
+    expect(titles(cache.find('movie', ''))).toEqual(['Alien']);
+  });
+
+  it.each([['not a list', 'text'], ['a list of something else', [{ id: '1' }, null]]])('reads a shard again when the store holds %s', async (_name, damaged) => {
+    const { shards, shard } = catalogue({ a: [item('1', 'Alien')] });
+    const store = memory();
+    store.held.set('a', damaged as never);
+    const cache = new CatalogueShardCache({ shards, shard }, store);
+    await cache.refresh();
+    expect(shard).toHaveBeenCalledTimes(1);
+    expect(titles(cache.find('movie', ''))).toEqual(['Alien']);
+  });
+
+  it('drops nothing from the store when a refresh fails', async () => {
+    const { state, shards, shard } = catalogue({ a: [item('1', 'Alien')] });
+    const store = memory();
+    await new CatalogueShardCache({ shards, shard }, store).refresh();
+    state.content.a2 = [];
+    state.ids = ['a2'];
+    shard.mockRejectedValueOnce(new TypeError('gone'));
+    await expect(new CatalogueShardCache({ shards, shard }, store).refresh()).rejects.toThrow('gone');
+    expect([...store.held.keys()]).toEqual(['a']);
   });
 });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapEndpoints, EndpointRegistry } from '../cluster/EndpointRegistry.js';
 import { CATALOGUE_LISTS_UNSUPPORTED_CODE, MAX_CATALOGUE_IDS } from './CatalogueListApi.js';
 import { ClusterCatalogueApi } from './ClusterCatalogueApi.js';
-import { MachaCatalogueApi } from './MachaCatalogueApi.js';
+import { isCatalogueListsUnsupported, MachaCatalogueApi } from './MachaCatalogueApi.js';
 
 const SHARDS = Array.from({ length: 64 }, (_, index) => ({ index, id: `sha-${index}` }));
 
@@ -161,5 +161,19 @@ describe('sorted catalogue lists, the cluster', () => {
   it('finds items by id on a node that knows how', async () => {
     nodes({ a: () => response({ items: [item('other')] }), b: () => response({ items: [item('m1')] }) });
     expect((await cluster('a', 'b').api.itemsById(['m1'])).map(({ id }) => id)).toEqual(['m1']);
+  });
+
+  it('says a cluster is too old the same way for every call, and only then', async () => {
+    const refused = (work: Promise<unknown>) => work.then(() => undefined, (error: unknown) => error);
+    nodes({ a: (url) => (url.pathname.includes('/shards') ? refusal(404, 'not_found') : response({ items: [item('x')], next_cursor: null })) });
+    const { api } = cluster('a');
+    for (const work of [api.page(query), api.itemsById(['m1']), api.shards(), api.shard('s')]) {
+      expect(isCatalogueListsUnsupported(await refused(work))).toBe(true);
+    }
+    nodes({ a: () => refusal(404, 'stale_shard') });
+    expect(isCatalogueListsUnsupported(await refused(api.shard('s')))).toBe(false);
+    nodes({ a: () => refusal(403, 'forbidden') });
+    expect(isCatalogueListsUnsupported(await refused(api.shards()))).toBe(false);
+    expect(isCatalogueListsUnsupported(new TypeError('offline'))).toBe(false);
   });
 });

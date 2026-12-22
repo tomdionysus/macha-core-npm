@@ -25,7 +25,7 @@ import type {
   MediaSegment,
 } from './CatalogueApi.js';
 import {
-  CATALOGUE_LISTS_UNSUPPORTED_CODE, CATALOGUE_SHARD_COUNT, MAX_CATALOGUE_IDS, MAX_CATALOGUE_PAGE,
+  CATALOGUE_LISTS_UNSUPPORTED_CODE, CATALOGUE_SHARD_COUNT, MAX_CATALOGUE_IDS, MAX_CATALOGUE_PAGE, STALE_SHARD_CODE,
   type CatalogueListApi, type CataloguePage, type CataloguePageQuery, type CatalogueShardItem, type CatalogueShardList, type CatalogueShardRef,
 } from './CatalogueListApi.js';
 import { machaHost } from '../runtime/host.js';
@@ -141,6 +141,20 @@ function listsUnsupported(): MachaApiError {
   return new MachaApiError('This Macha node is too old to sort or page the catalogue.', 501, CATALOGUE_LISTS_UNSUPPORTED_CODE);
 }
 
+/**
+ * Whether a sorted list, a read by id or a shard was refused because every
+ * node asked is older than those routes. Fall back to the plain lists then;
+ * any other failure is a real one.
+ */
+export function isCatalogueListsUnsupported(error: unknown): boolean {
+  return error instanceof MachaApiError && error.code === CATALOGUE_LISTS_UNSUPPORTED_CODE;
+}
+
+/** A shard route's refusal. A node older than the route answers a plain 404. */
+function shardRefusal(error: unknown): unknown {
+  return error instanceof MachaApiError && error.status === 404 && error.code !== STALE_SHARD_CODE ? listsUnsupported() : error;
+}
+
 export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
   private readonly baseUrl: string;
 
@@ -190,11 +204,12 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
   }
 
   async shards(signal?: AbortSignal): Promise<CatalogueShardList> {
-    return shardListFrom(await this.getJson<unknown>('/api/v1/catalogue/shards', signal));
+    return shardListFrom(await this.getJson<unknown>('/api/v1/catalogue/shards', signal).catch((error: unknown) => { throw shardRefusal(error); }));
   }
 
   async shard(id: string, signal?: AbortSignal): Promise<CatalogueShardItem[]> {
-    return this.items(await this.getJson<unknown>(`/api/v1/catalogue/shards/${encodeURIComponent(id)}`, signal));
+    return this.items(await this.getJson<unknown>(`/api/v1/catalogue/shards/${encodeURIComponent(id)}`, signal)
+      .catch((error: unknown) => { throw shardRefusal(error); }));
   }
 
   async get(id: string, signal?: AbortSignal): Promise<CatalogueItem> {

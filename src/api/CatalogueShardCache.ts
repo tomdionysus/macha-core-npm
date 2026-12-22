@@ -1,5 +1,7 @@
 import type { CatalogueKind } from './CatalogueApi.js';
-import { STALE_SHARD_CODE, type CatalogueListApi, type CatalogueShardItem, type CatalogueShardRef } from './CatalogueListApi.js';
+import {
+  STALE_SHARD_CODE, type CatalogueListApi, type CatalogueShardItem, type CatalogueShardRef, type CatalogueSort,
+} from './CatalogueListApi.js';
 import { MachaApiError } from './MachaCatalogueApi.js';
 import { compareIndexedTitles } from '../titleIndex.js';
 
@@ -11,6 +13,40 @@ const COMBINING_MARKS = /\p{M}/gu;
 
 function folded(text: string): string {
   return text.normalize('NFKD').replace(COMBINING_MARKS, '').toLowerCase();
+}
+
+/**
+ * Shards kept between runs, by id. An id names its content, so what is stored
+ * is never out of date, only no longer wanted. Keep one per cluster.
+ */
+export interface CatalogueShardStore {
+  read(id: string): Promise<readonly CatalogueShardItem[] | undefined>;
+  write(id: string, items: readonly CatalogueShardItem[]): Promise<void>;
+  /** Delete every shard but these. */
+  keep(ids: readonly string[]): Promise<void>;
+}
+
+/** Shards still to be read, and shards in all: all of them the first time, a few after a change. */
+export type ShardProgress = (left: number, total: number) => void;
+
+function isShardItem(value: unknown): value is CatalogueShardItem {
+  const item = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return typeof item.id === 'string' && typeof item.kind === 'string' && typeof item.title === 'string';
+}
+
+/** The server's rules: an unknown value last both ways, and ties by title, then id. */
+function comparison(sort: CatalogueSort): (a: CatalogueShardItem, b: CatalogueShardItem) => number {
+  const direction = sort.startsWith('-') ? -1 : 1;
+  const byTitle = (a: CatalogueShardItem, b: CatalogueShardItem) => compareIndexedTitles(a.title, b.title) || (a.id < b.id ? -1 : 1);
+  if (sort === 'title' || sort === '-title') return (a, b) => direction * byTitle(a, b);
+  const value = (item: CatalogueShardItem) => (sort.endsWith('year') ? item.year : item.added_ns) ?? undefined;
+  return (a, b) => {
+    const [first, second] = [value(a), value(b)];
+    if (first === second) return byTitle(a, b);
+    if (first === undefined) return 1;
+    if (second === undefined) return -1;
+    return direction * (first - second);
+  };
 }
 
 interface HeldShard {
@@ -30,8 +66,12 @@ export class CatalogueShardCache {
   private readonly held = new Map<number, HeldShard>();
   private words?: readonly string[];
   private refreshing?: Promise<void>;
+  private readonly listeners = new Set<ShardProgress>();
 
-  constructor(private readonly source: Pick<CatalogueListApi, 'shards' | 'shard'>) {}
+  constructor(
+    private readonly source: Pick<CatalogueListApi, 'shards' | 'shard'>,
+    private readonly store?: CatalogueShardStore,
+  ) {}
 
   /** The leading words titles are ordered without; unknown before a refresh. */
   get articles(): readonly string[] | undefined {
@@ -41,43 +81,57 @@ export class CatalogueShardCache {
   /**
    * Bring what is held up to date. Callers share one refresh. If a read fails
    * it rejects and keeps every shard that did arrive, so the next refresh
-   * reads only the rest.
+   * reads only the rest. A shard the store holds is not asked of a node, and
+   * a store that fails is worked without.
    */
-  refresh(): Promise<void> {
-    this.refreshing ??= this.update().finally(() => { this.refreshing = undefined; });
+  refresh(onProgress?: ShardProgress): Promise<void> {
+    if (onProgress) this.listeners.add(onProgress);
+    this.refreshing ??= this.update().finally(() => {
+      this.refreshing = undefined;
+      this.listeners.clear();
+    });
     return this.refreshing;
   }
 
-  /** The items of `kind` with `text` anywhere in the title, ignoring case and accents, by title. */
-  find(kind: CatalogueKind, text: string): CatalogueShardItem[] {
+  /** The items of `kind` with `text` anywhere in the title, ignoring case and accents. */
+  find(kind: CatalogueKind, text: string, sort: CatalogueSort = 'title'): CatalogueShardItem[] {
     const wanted = folded(text.trim());
     const found: CatalogueShardItem[] = [];
     for (const { items } of this.held.values()) {
       for (const { item, title } of items) if (item.kind === kind && title.includes(wanted)) found.push(item);
     }
-    return found.sort((a, b) => compareIndexedTitles(a.title, b.title));
+    return found.sort(comparison(sort));
   }
 
   private async update(): Promise<void> {
     for (let lists = 1; ; lists += 1) {
       const { shards, articles } = await this.source.shards();
       this.words = articles;
-      const superseded = await this.read(shards.filter(({ index, id }) => this.held.get(index)?.id !== id));
-      if (!superseded) return;
+      const changed = shards.filter(({ index, id }) => this.held.get(index)?.id !== id);
+      const superseded = await this.read(changed, shards.length);
+      if (!superseded) {
+        if (changed.length > 0) await this.store?.keep(shards.map(({ id }) => id)).catch(() => undefined);
+        return;
+      }
       if (lists >= MAX_LIST_READS) throw superseded;
     }
   }
 
   /** Read these shards, a few at once. Answers the refusal if one had been superseded. */
-  private async read(changed: readonly CatalogueShardRef[]): Promise<MachaApiError | undefined> {
+  private async read(changed: readonly CatalogueShardRef[], total: number): Promise<MachaApiError | undefined> {
     const queue = [...changed];
     let superseded: MachaApiError | undefined;
+    let left = changed.length;
+    const report = () => this.listeners.forEach((listener) => listener(left, total));
+    report();
     const reader = async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {
         const { index, id } = next;
         try {
-          const items = await this.source.shard(id);
+          const items = await this.shard(id);
           this.held.set(index, { id, items: items.map((item) => ({ item, title: folded(item.title) })) });
+          left -= 1;
+          report();
         } catch (error) {
           if (!(error instanceof MachaApiError) || error.code !== STALE_SHARD_CODE) throw error;
           superseded = error;
@@ -90,5 +144,13 @@ export class CatalogueShardCache {
     const failed = readers.find((result) => result.status === 'rejected');
     if (failed) throw failed.reason;
     return superseded;
+  }
+
+  private async shard(id: string): Promise<readonly CatalogueShardItem[]> {
+    const stored: unknown = await this.store?.read(id).catch(() => undefined);
+    if (Array.isArray(stored) && stored.every(isShardItem)) return stored;
+    const items = await this.source.shard(id);
+    await this.store?.write(id, items).catch(() => undefined);
+    return items;
   }
 }

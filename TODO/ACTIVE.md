@@ -6,25 +6,32 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 ## Resume here (2026-12-22)
 
-**In progress:** the paged catalogue API (*Sorted, paged catalogue lists*, below). All of it is uncommitted.
+**In progress:** the articles hard cut (*Sorted, paged catalogue lists*, below). The paged catalogue API is committed and pushed to `develop` as `5af4491` (2026-12-22, on Tom's word), not released.
 
 - **Calls:** `CatalogueListApi` (interface), implemented by `MachaCatalogueApi` and `ClusterCatalogueApi`.
 - **Paged list and media pages:** `PagedList`; `MachaMediaListApi` (`page`, `byId`, `newest`), in `MachaServices` as `mediaListApi`. The pure mapping moved out of `MachaMediaApi` into `mediaMapping.ts`.
 - **Shard cache and in-title filter:** `CatalogueShardCache` (`refresh`, `find`, `articles`), in `MachaServices` as `catalogueShards`.
 - Every test seen red first; 32 guards broken one by one, each caught, four of them only after a missing test was added. Gate, 2026-12-22: 1572 tests in 89 files, typecheck, `lint:platform`, build and `dist:check`. The four clients link to that `dist`; nothing they use was changed or removed.
 
+**The phone's additions**, done 2026-12-22, in the commit after `5af4491`:
+- `CatalogueShardCache.find(kind, text, sort)`: the six sorts of `page`, by title unless told. Titles are in core's order, not the server's ICU order; the phone accepts the difference.
+- `refresh(onProgress)`: shards left and shards in all, so a first read can be told from a small change.
+- `isCatalogueListsUnsupported(error)`; an old node's `404` on the shard routes now gives the same code as the other calls.
+- `CatalogueShardCache(source, store?)`: an optional `CatalogueShardStore` by shard id (`read`, `write`, `keep(ids)`). A failing or damaged store never fails a refresh. Reason: Android kills the app often, and each cold start would read 3.4 MB again. The filter still needs a node for the shard list; the phone does not need it offline.
+- Gate: 1580 tests in 89 files, typecheck, `lint:platform`, build and `dist:check`. Ten guards broken one by one, each caught, the tie-break only after its test data was fixed.
+
 Next, in order:
 1. The articles hard cut, on its own, tests red first. It removes `IGNORED_TITLE_WORDS` and breaks all four clients' compile, so tell them before building `dist`.
 2. Artwork by size, once Macha has fixed the sizes.
 
 **Tested against fakes only.** No node serves the routes, so field names may still move. When one does (the server release after 0.97.3), run one contract test against it from the same cases as `CatalogueListApi.test.ts`. Macha announces the final shape to core and every client before that release.
-**Open questions:** none for Tom. Tom said to commit and push this to `develop` (2026-12-22); no release.
+**Open questions:** none for Tom. Tom's word (2026-12-22) covers committing and pushing the phone's additions, and the articles cut once its tests pass and the four clients have been told. Anything after that, and any release, needs Tom's word.
 
 ---
 
 ## Where things stand
 
-- **Branch: `develop`**, pushed to `origin/develop` at `64ef28d` on Tom's word (2026-12-02); later commits touch only `TODO/`. `main` moves only by the release procedure, on Tom's word.
+- **Branch: `develop`**, pushed to `origin/develop` at `5af4491` on Tom's word (2026-12-22). `main` moves only by the release procedure, on Tom's word.
 - **Published: `0.24.0`** (2026-12-02): npm `latest`, `gitHead` `953d101` (`main`'s merge), tag `0.24.0` on `fd4293f`. Checked with `npm view --prefer-online` on 2026-12-02; the registry took a few minutes to show it after the publish's `202`. `develop` is fast-forwarded to `main`. Cut on Tom's word for the Android TV client's 0.11.0. Its contents are in [COMPLETED.md](COMPLETED.md) under *0.24.0*.
 - **Clients move to `^0.24.0`** from the registry, each on Tom's word in its own session. 0.24.0 breaks every client twice (per-account stores, `SessionRefusedError`; see *With the clients*), and 0.23.0 broke the web and phone once (`ByteUsage`).
 - **Clients**, each on `develop` and linked to core (`file:../macha-ts`), except Tizen:
