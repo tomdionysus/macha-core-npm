@@ -9,8 +9,8 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
 **In hand:** the windowed list for very large libraries, not released. What it does and its gate counts are in `COMPLETED.md`. Next, in order:
-1. Core: `npm run build` with the clock looked at once every 16 titles, when the phone says no bundle is building (asked 2026-12-23).
-2. Phone: time `find('movie', 'mead')` once more on that `dist`. Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text. It is tracing two start-up tasks of about 260 ms of its own.
+1. Phone: time `refresh()` and `find('movie', 'mead')` with yields in its next test build, which also carries FlashList (Tom's choice for its grids, as the phone reports it). `dist` was rebuilt for it at `5a8511f` (2026-12-23), with the clock looked at once every 16 titles. The A85 stays on 0.14.1 until then. No screen calls `find` with no text. The phone is also tracing two start-up tasks of about 260 ms of its own.
+2. Core: if the filter is still near 400 ms, look at the pauses.
 3. Macha: say which node serves the routes. Core then runs one contract test against it, from the cases in `CatalogueListApi.test.ts`.
 
 A85 timings from the phone (2026-12-23; Android 12, Hermes release, 50,000 fake titles, shards built before the probe, two runs):
