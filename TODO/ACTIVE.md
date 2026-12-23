@@ -9,8 +9,8 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
 **In hand:** the windowed list for very large libraries, not released. What it does and its gate counts are in `COMPLETED.md`. Next, in order:
-1. Core: rebuild `dist` with the faster shard cache, once the phone says no bundle is building (ask before every rebuild). `dist` is at `fc90145`.
-2. Phone: time it again on the A85 against the table below, with the 64 fake shards built before the probe starts, since the fake makes them on the same thread. Its windowed Films grid is not committed.
+1. Phone: time it again on the A85 against the table below, on `dist` built from `a9b716d` (2026-12-23), with the shards built before the probe starts, and time the collator alone. Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text.
+2. Core: read those timings, then decide on the pause. Ask the phone before each rebuild of `dist`.
 3. Macha: say which node serves the routes. Core then runs one contract test against it, from the cases in `CatalogueListApi.test.ts`.
 
 A85 timings from the phone (2026-12-23; Android 12, Hermes release, `dist` `fc90145`, 50,000 fake titles, page delay 300 ms; its probe reads no lower than about 12 ms):
