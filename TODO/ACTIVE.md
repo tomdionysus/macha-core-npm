@@ -9,8 +9,8 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
 **In hand:** the windowed list for very large libraries, not released. What it does and its gate counts are in `COMPLETED.md`. Next, in order:
-1. Phone: try `requestIdleCallback` as the pause in its root, against `setTimeout` 0, in its next test build (asked 2026-12-23): 100 empty pauses, `refresh()`, `find('movie', 'mead')`, the longest slice, and swipes while a filter runs. No core change. `dist` is at `5a8511f`; the A85 is on 0.14.1. The phone is also tracing two start-up tasks of about 260 ms of its own.
-2. Core: if it works, name it in the comment on `yieldToHost` and tell Android TV.
+1. Phone: switch its root's pause to `requestIdleCallback`; its commit waits on Tom's word there. It is also tracing two start-up tasks of about 260 ms of its own.
+2. Core: tell Android TV the same when its session next runs (`yieldToHost`, or its own `TimeSlices`).
 3. Macha: say which node serves the routes. Core then runs one contract test against it, from the cases in `CatalogueListApi.test.ts`.
 
 A85 timings from the phone (2026-12-23; Android 12, Hermes release, 50,000 fake titles, shards built before the probe, two runs):
@@ -29,7 +29,19 @@ About 150 ms of the "mead" filter is work (37 pauses of 4 ms) and the rest is wa
 
 Timed on `dist` `5a8511f` (2026-12-23, same probe, two runs): `refresh()` 402 and 424 ms, 34 and 35 pauses; `find('movie', 'mead')` 359 and 302 ms, 31 and 27 pauses; longest task 15 to 20 ms. Less than Node gained.
 
-**The pause is most of what is left.** On React Native 0.86.3 `setTimeout` 0 waits for the next frame (`TimerManager.cpp:102`, `JavaTimerManager.kt:174`). The timings come to 11.2 to 12.1 ms a pause, and a frame at 90 Hz is 11.1; the A85's rate is assumed, the phone is to check. `requestIdleCallback` queues an idle task on the runtime scheduler with no such wait, behind all other work. `setImmediate` is a microtask there and yields to nothing. The phone's lag monitor ticks by `setTimeout`, so its "longest task" reads up to a frame high.
+**The pause was most of what was left.** On React Native 0.86.3 `setTimeout` 0 waits for the next frame (`TimerManager.cpp:102`, `JavaTimerManager.kt:174`): 11.0 ms each on the A85's 90 Hz screen. `requestIdleCallback` queues an idle task on the runtime scheduler with no such wait, behind all other work. `setImmediate` is a microtask there and yields to nothing. Compared by the phone on `dist` `5a8511f`, two runs, 4 ms budget:
+
+| What | `setTimeout` 0 | `requestIdleCallback` |
+|---|---|---|
+| 100 empty pauses | 1101 and 1107 ms | 2.6 and 3.5 ms |
+| `refresh()` | 532 and 486 ms | 161 and 163 ms |
+| `find('movie', 'mead')` | 299 and 335 ms | 106 and 100 ms |
+| Longest slice, `refresh()` | 14.3 and 28.6 ms | 10.1 and 9.0 ms |
+| Longest slice, `find` | 9.3 and 10.3 ms | 13.1 and 4.4 ms |
+| Swiping the grid while finds loop: 99th percentile frame (18 ms with no filter) | 18 and 17 ms | 18 and 18 ms |
+| The same: longest slice | 10.8 and 11.1 ms | 26.4 and 24.5 ms |
+
+**Slices over 4 ms are not core's code**, as far as can be told from here. In Node without its JIT, core never went more than 1.7 ms without looking at the clock, and slices were 4.0 to 4.7 ms, the longest of them holding over 1 ms of garbage collection. One `find` on the A85 kept to 4.4 ms and the next took 13.1 for the same work. That leaves the phone's garbage collection, or its system giving the core to another thread: inferred, not measured. Left alone, since no frame got worse.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
@@ -42,7 +54,7 @@ Decisions, with reasons:
 - Work done side by side shares one pause and one budget. With a budget each, four shard readers held the thread four times as long.
 - The slice stays at 4 ms. Raising it would hide slow work behind longer tasks, against Tom's ruling; make the work cheaper first.
 - Titles are looked at 16 at a time between looks at the clock. That is a few hundredths of a millisecond on the A85, so the 4 ms budget still holds, with four readers side by side too.
-- The pause is the client's to choose (`yieldToHost`). `setTimeout` 0 stays core's default, and stays on the phone unless `requestIdleCallback` proves quicker there without hurting touches or frames: a slower filter is better than a freeze.
+- The pause is the client's to choose (`yieldToHost`). `requestIdleCallback` on React Native, where it is three times as fast and no frame got worse. Core's default stays `setTimeout` 0: in a browser an idle callback may wait far longer.
 - Titles of Latin letters, digits and ASCII punctuation are ordered by a string `<` can compare, in the collator's own order (tested on 60,000 random pairs). Any other title goes to the collator.
 - When the catalogue changes, `WindowedList` shows each page as it was until its replacement arrives, so nothing jumps or blanks. Two pages may briefly hold the same item, so a row is keyed by position.
 - Only a root not seen before makes held pages stale. Nodes a sync has not reached answer an older root for a while, and each swing between the two would read the window again. `refresh()` forgets the roots seen, for a catalogue put back as it was.

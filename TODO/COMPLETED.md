@@ -10,7 +10,7 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ## The title filter looks at the clock less (2026-12-23, not released)
 
-`CatalogueShardCache.find` and the shard fold asked `TimeSlices.due()` after every title. The clock is cheap (15 ms for 50,000 reads on the A85), but the calls around it were over half of the filter's work in Node without its JIT. They now ask once every 16 titles. Not yet timed on the phone.
+`CatalogueShardCache.find` and the shard fold asked `TimeSlices.due()` after every title. The clock is cheap (15 ms for 50,000 reads on the A85), but the calls around it were over half of the filter's work in Node without its JIT. They now ask once every 16 titles. On the A85 the "mead" filter fell from 405 to 424 ms to 302 to 359, and with `requestIdleCallback` as the pause to 100 to 106 (`ACTIVE.md`).
 
 - **Test changed too:** the 50,000-title test counted each clock read as work, so it could not see this. Looking at a title is now the work, and reads are counted apart.
 - **Gate:** 1653 tests in 92 files on corvus-jupiter, typecheck, `lint:platform`; one test red first; seven guards broken, all caught.

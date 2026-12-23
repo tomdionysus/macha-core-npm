@@ -57,8 +57,9 @@ export interface MachaServicesOptions {
   playbackOverride?: PlaybackResolver;
   /**
    * Lets everything waiting on the thread run, between slices of long work.
-   * A `setTimeout` of 0 when absent; a host with something quicker or better
-   * placed (after a frame, say) hands it in.
+   * A `setTimeout` of 0 when absent. On React Native that waits for the next
+   * frame each time, so hand in `requestIdleCallback`: there it runs as soon
+   * as nothing else is waiting.
    */
   yieldToHost?: () => Promise<void>;
 }
