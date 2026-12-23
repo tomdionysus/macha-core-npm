@@ -9,30 +9,23 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
 **In hand:** the windowed list for very large libraries, not released. What it does and its gate counts are in `COMPLETED.md`. Next, in order:
-1. Phone: a clean rerun on the A85, on `dist` built from `a9b716d`, with 50,000 clock reads timed as well. It is measuring now (2026-12-23). Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text.
-2. Core: if reading the clock is dear, read it every few titles in `find`, with the 4 ms budget kept. Otherwise decide on the pause itself. Ask the phone before each rebuild of `dist`.
+1. Core: make `find` and the shard fold look at the clock once every several titles, not after each (test first, budget kept at 4 ms). Then `npm run build`, after asking the phone.
+2. Phone: time `find('movie', 'mead')` once more on that `dist`. Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text. It is tracing two start-up tasks of about 260 ms of its own.
 3. Macha: say which node serves the routes. Core then runs one contract test against it, from the cases in `CatalogueListApi.test.ts`.
 
-A85 timings from the phone (2026-12-23; Android 12, Hermes release, `dist` `fc90145`, 50,000 fake titles, page delay 300 ms; its probe reads no lower than about 12 ms):
+A85 timings from the phone (2026-12-23; Android 12, Hermes release, 50,000 fake titles, shards built before the probe, two runs):
 
-| What | Total | Longest task |
-|---|---|---|
-| Grid, eight swipes | first titles at 1 s | 99th percentile frame 26 ms, worst 89 ms, 2% janky (0.14.1: 99th percentile 1050 ms) |
-| `JSON.parse` of a shard, 249,659 characters | 7.5 ms | the same |
-| `refresh()` | 553 ms | 59 ms |
-| `find('movie', '')`, 50,000 hits | 17.7 s | 21 ms |
-| `find('movie', 'mead')`, 1,923 hits | 559 ms | 36 ms |
+| What | `dist` `fc90145` | `dist` `a9b716d` | Longest task now | Pauses now |
+|---|---|---|---|---|
+| Grid, eight swipes, 99th percentile frame | 26 ms (0.14.1: 1050 ms) | not timed again | | |
+| `refresh()` | 553 ms | 469 to 478 ms | 16 to 22 ms | 41 |
+| `find('movie', 'mead')`, 1,923 hits | 559 ms | 405 to 424 ms | 15 to 17 ms | 35 to 38 |
+| `find('movie', '')`, 50,000 hits | 17.7 s | 8.8 to 9.3 s | 22 ms | 777 to 820 |
+| `JSON.parse` of a shard, 249,659 characters | 7.5 ms | 6.6 ms | | |
+| 10,000 collator compares | | 52 ms | | |
+| 50,000 reads of `performance.now()` | | 15 ms | | |
 
-Interim, same phone and titles, `dist` `a9b716d` (2026-12-23):
-
-| What | Total | Longest task | Pauses |
-|---|---|---|---|
-| `refresh()` | 486 ms | not known: the probe spoiled it | 43 |
-| `find('movie', '')` | 8.7 s | 20 ms | 760 |
-| `find('movie', 'mead')` | 407 ms | 14 ms | 37 |
-| 10,000 collator compares | 52 ms | | |
-
-The collator was about 2 s of the old 17.7 s. The phone infers, from the count of pauses, that waiting for a frame is now most of `find`. Its start-up task (262 to 281 ms) is its own, not the fake catalogue's.
+About 150 ms of the "mead" filter is work (37 pauses of 4 ms) and the rest is waiting, at about 7 ms a pause: inferred, not measured. In Node without its JIT the same filter's work is 38 ms, and 22 of them are `due()` called after every title; called every 16th, the scan falls from 28 to 8 ms. The clock itself is cheap on the A85, so whether the calls around it cost as much in Hermes is not known until it is timed.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
@@ -44,6 +37,7 @@ Decisions, with reasons:
 - A list with no filter text is a `WindowedList`, never `find(kind, '')`: the server has it sorted already, and sorting 50,000 titles on a phone takes seconds however it is sliced.
 - Work done side by side shares one pause and one budget. With a budget each, four shard readers held the thread four times as long.
 - The slice stays at 4 ms. Raising it would hide slow work behind longer tasks, against Tom's ruling; make the work cheaper first.
+- The pause stays `setTimeout` 0. Fewer pauses come from less work first; a longer slice or another yield is looked at only if the filter is still slow after that.
 - Titles of Latin letters, digits and ASCII punctuation are ordered by a string `<` can compare, in the collator's own order (tested on 60,000 random pairs). Any other title goes to the collator.
 - When the catalogue changes, `WindowedList` shows each page as it was until its replacement arrives, so nothing jumps or blanks. Two pages may briefly hold the same item, so a row is keyed by position.
 - Only a root not seen before makes held pages stale. Nodes a sync has not reached answer an older root for a while, and each swing between the two would read the window again. `refresh()` forgets the roots seen, for a catalogue put back as it was.
