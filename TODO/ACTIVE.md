@@ -138,7 +138,7 @@ Decided:
 - **`stale_cursor` and `bad_cursor` pass to another node first, uncharged** (core, 2026-12-22): in a rolling upgrade another node may still accept the cursor. If none does, the most useful refusal is thrown, stale first.
 - **`catalogueSortFor(key)`** (core, 2026-12-23, asked by Tizen TV): the order to page a list in for a `MediaSortKey`, so no client writes its own map. None for `relevance`.
 - **Open, `recent`:** the server's `-added` is by first added, while `newestCatalogueFirst` uses `updated_ns`, so a re-catalogued title moves to the top of a whole list and not of a paged one. When a node sends `added_ns`, order whole lists by it too, and by `updated_ns` only without it.
-- **Open, ties:** Macha was asked (2026-12-23) whether ties in `-year` and `-added` stay in ascending title order, as core and its fake assume.
+- **Ties** (Macha, 2026-12-23): in `-year` and `-added` they stay in ascending title order, then id; only `-title` reverses fully. As core and its fake have it.
 - **How:** tests from the spec, each seen red first; bounded readers; a deadline on every call; transport and clock handed in; no release without Tom's yes.
 
 Design (core's, built):
