@@ -18,10 +18,9 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 | artists | 155 | 85,188 | 659 ms | 12 ms | 5 ms |
 | tracks | 3490 | 4,087,969 | 3398 ms | 68 ms | 100 ms |
 
-Built 2026-12-23, not released (`COMPLETED.md`): every whole list is mapped in slices, a track's album is worked out once, and `orderMediaInSlices` sorts in slices. **Not timed on a device yet, and `dist` does not have it.** Next:
-1. Core: rebuild `dist` when the phone says it is ready. `MachaMediaApi` takes its `TimeSlices` second, so the phone breaks at run time until `src/api/media.ts:39` passes it. Tell Tizen TV too.
-2. Phone: pass its `TimeSlices`, sort outside render, and send the same table again.
-3. Core: read whole lists in pages by id (`limit`, `cursor`) only if the parse is then the longest task: each page is one more round trip, and loads already take 0.3 to 3.4 s. The parse and the artwork copy after it are still one task. Why albums took 72 ms against 15 for movies is not explained.
+Built 2026-12-23, not released (`COMPLETED.md`): every whole list is mapped in slices, a track's album is worked out once, and `orderMediaInSlices` sorts in slices. **Not timed on a device yet.** `dist` has it since `3394a34`; the phone and Tizen TV are told. Next:
+1. Phone (doing it now; its whole lists fail at run time until `src/api/media.ts:39` passes `slices`): pass its `TimeSlices`, sort outside render, and send the same table again.
+2. Core: read whole lists in pages by id (`limit`, `cursor`) only if the parse is then the longest task: each page is one more round trip, and loads already take 0.3 to 3.4 s. The parse and the artwork copy after it are still one task. Why albums took 72 ms against 15 for movies is not explained.
 
 **Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
 1. Phone: nothing for core. Its root pauses with `requestIdleCallback` (`4c02b75`) and its Films grid is windowed (`14cecaf`), both on its `develop`; `4c02b75` was not pushed when it told us. It is tracing two start-up tasks of about 260 ms of its own.
@@ -29,7 +28,7 @@ Built 2026-12-23, not released (`COMPLETED.md`): every whole list is mapped in s
 3. Core: tell web, Android TV and Tizen the articles change (below) as each session starts; the coordinator will point them here. Tell Android TV too to pause with `requestIdleCallback` (`yieldToHost`, or its own `TimeSlices`).
 4. Core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is at `0432968`, behind the sliced whole lists; it added `catalogueSortFor`, which Tizen TV has been told of. The phone said `dist` is free; ask again before a rebuild.
+`dist` is at `3394a34` and current. Ask the phone before a rebuild, and tell Tizen TV.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
