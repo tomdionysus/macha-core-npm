@@ -8,14 +8,10 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**In hand: Home's pause at launch.** The whole lists themselves are mended: mapped and sorted in slices (`3394a34`), read in pages of 200 (`008a8ec`), and timed on the A85 (`COMPLETED.md`): the longest task in any of the five lists' loads is 14 to 41 ms. A pause of 246 to 251 ms is still there at launch, ending at the phone's `home-value=set` mark; pages did not change it.
-- That mark is a React effect on `home.value`, so it comes after the screen has drawn its rails: drawing them may be part of the pause.
-- Core's own part looks small: in Node without the JIT, on made-up entries at the phone's sizes, `home()` never holds the thread longer than 10 to 18 ms, on the first call or the second (five processes, 2026-12-23). Not measured on the phone. An earlier 157 to 247 ms on the first call was Node loading its own `Headers`, not core.
+**Whole lists and Home's pause: core's part is done** (2026-12-23), not released. Lists are mapped and sorted in slices (`3394a34`) and read in pages of 200 (`008a8ec`); A85 timings in `COMPLETED.md`. Home's pause at launch was the phone drawing its rails, not core: it began 1 ms after `home()` resolved. The phone mended it in its `f08c13b` (245-255 ms to 123-129, its figures). The other launch pauses are the phone's too. Its A85 runs a build of its `develop` `01174f5` on `dist` `008a8ec`, which is before `f08c13b`; Tom's S23 is on 0.14.1, with none of this.
 
-Next:
-1. Phone: asked (2026-12-23) to take the time as `media.home()` resolves, before React state is set. If the pause comes after that, it is the drawing of the rails, and the phone's; if before, core's.
-2. Core: only if it is before. Nothing else here waits on core.
-3. Phone: its sliced sort and launch fix are on its `develop` (`138c7e5`, `f952d38`; it says so, 2026-12-23), built against `dist` `008a8ec`. Tizen TV: wired, uncommitted until core is on npm; it has not run it on a set yet, and will time its A to Z index and Search.
+With the clients:
+- Phone: its sliced sort and launch fix are on its `develop` (`138c7e5`, `f952d38`; it says so, 2026-12-23), built against `dist` `008a8ec`. Tizen TV: wired, uncommitted until core is on npm; it has not run it on a set yet, and will time its A to Z index and Search.
 
 **Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
 1. Phone: nothing for core. Its root pauses with `requestIdleCallback` (`4c02b75`) and its Films grid is windowed (`14cecaf`), both on its `develop`; `4c02b75` was not pushed when it told us. It is tracing two start-up tasks of about 260 ms of its own.
