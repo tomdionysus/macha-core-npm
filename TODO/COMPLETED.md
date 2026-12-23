@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Whole lists read in pages (2026-12-23, `008a8ec`, not released)
+
+`MachaCatalogueApi.list` with no parent, author or series reads `WHOLE_LIST_PAGE` (200) items at a time by `limit` and `cursor`, from one node. A page that fails fails the list, so the next node starts it again and no part is ever answered. A cursor that comes round again is a `502`. A node that ignores `limit` answers everything in one, as before. **Gate:** 1680 tests in 92 files, typecheck and `lint:platform`; four of the five new tests red first, the fifth (a node that ignores `limit`) held before and after. Fakes only: not timed on a device, and the 200 is a guess until it is.
+
 ## Whole lists mapped and sorted in slices (2026-12-23, not released)
 
 `movies()`, `albums()`, `tracks()` and the rest mapped every item in one task, and `orderMedia` sorted in another: up to 72 and 100 ms on the A85. Now `TimeSlices.map` does the mapping, `orderMediaInSlices` the sorting, both cancelled by signal, and `MachaServices.slices` is the one budget. Tracks of an album share one `musicContext`; each used to build its own.

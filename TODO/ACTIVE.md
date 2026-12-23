@@ -18,10 +18,10 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 | artists | 155 | 572-602 | 23 | 12 | 4-5 | 5-6 (0) | 2.1 |
 | tracks | 3490 | 988-1035 | 201-211 | 68 | 128-131 | 157 (16-17) | 78-80 |
 
-The sort is mended. One task in the load is not: about 60 ms (movies) and 120 ms (tracks) of it is not the parse, and is **unexplained**. "Parse alone" is over the summaries' JSON, not the raw answer. Suspects, none proven: the artwork URL copy over every item straight after the parse (`MachaCatalogueApi.list`), what `response.json()` does beyond parsing, a raw answer larger than the summaries, the transfer recorder. Next:
-1. Core: find what the task is, slice what core owns, and answer the phone.
-2. Core: read whole lists in pages by id (`limit`, `cursor`), for tracks at least: its parse alone is 80 ms. Each page is one more round trip, so settle it after 1.
-3. Core: Home's pause of 266 to 283 ms, ending just before `home()` resolves (four launches). Two earlier pauses come from the phone building its services three times; the phone is mending that.
+The sort is mended. **The two "longest task" columns cannot be compared:** the phone's probe read its meter before the load's last task was recorded, and on `0432968` that task was the parse, copy and mapping together (checked in Node: a 150 ms last task read as 6). So `3394a34` probably made nothing slower. The task it now shows is the answer's text, its parse and the artwork copy, which run with no pause between; why it is so much longer than "Parse alone" (over the summaries, not the raw answer) is not measured. Whole lists are read in pages of 200 since `008a8ec`, which shortens all three. Next:
+1. Phone: asked (2026-12-23) to mend the meter, to time the raw answer, and to time pages of 100, 200 and 500 for movies and tracks.
+2. Core: set `WHOLE_LIST_PAGE` from those timings. More pages cost round trips.
+3. Core: Home's pause of 266 to 283 ms, ending just before `home()` resolves (four launches). `home()` reads four whole lists at once, so their parses may run back to back; look again once it is timed on pages. Two earlier pauses come from the phone building its services three times; the phone is mending that.
 4. Phone and Tizen TV: both have the sliced sort wired, uncommitted until core is on npm. Tizen TV has not run it on a set yet, and will time its A to Z index and Search.
 
 **Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
@@ -30,7 +30,7 @@ The sort is mended. One task in the load is not: about 60 ms (movies) and 120 ms
 3. Core: tell web, Android TV and Tizen the articles change (below) as each session starts; the coordinator will point them here. Tell Android TV too to pause with `requestIdleCallback` (`yieldToHost`, or its own `TimeSlices`).
 4. Core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is at `3394a34` and current. The phone says it may be rebuilt freely now (2026-12-23); still tell it and Tizen TV when it is.
+`dist` is at `008a8ec` and current. The phone says it may be rebuilt freely now (2026-12-23); still tell it and Tizen TV when it is.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
@@ -39,6 +39,7 @@ No list cache: the windowed list replaces it. The phone falls back to whole list
 **Earlier**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`.
 
 Decisions, with reasons:
+- Whole lists are paged in `MachaCatalogueApi`, not sliced after the parse: the parse is one task whatever follows it, and on tracks it alone is 80 ms. Lists under a parent, author or series stay one call, being short.
 - `MachaMediaApi` requires its `TimeSlices`, second, with no default: a default would be a second budget nobody sees, and a client that forgot it would freeze quietly.
 - `MediaSort` holds a comparison, not an `order` function, so the plain and the sliced sort follow the same rules. Hard cut: no client called `order`.
 - A title's sort key is worked out when a comparison first needs it, so `recent` never pays for one and `year` only on ties.
