@@ -139,6 +139,7 @@ The phone found media lists slow and freezing: `MachaMediaApi` lists whole kinds
 
 The contract:
 - **List:** `GET catalogue/items?type=&sort=title|year|added` (leading `-` for descending) `&title_prefix=&title_from=&limit=&cursor=`, answering `total` and `next_cursor`. `title_from` starts a title-sorted list at a title (the A-Z strip); any other sort is `400 bad_query`. `limit` at most 1000, `title_prefix` 256 bytes.
+- **Children, proposed by Macha 2026-12-23, not final:** `sort=number` (season, disc, episode, track, then title, id), the default with `parent`, `400` without it. Core answered: good; no number goes last, but a missing disc is disc 1; an artist's albums need year, by default or by `sort=year` with `parent`; no `limit` must stay the whole list. When the contract is announced, core adds `parent` and `number` to `CataloguePageQuery`, and puts a missing season, episode or track number last in `details` (it reads it as 0 today, so first).
 - **By id:** `GET catalogue/items?ids=a,b`, up to 100, full entries in the order asked, an unknown id left out.
 - **Names:** `ancestors: [{id, kind, title, year}]`, nearest first, at most 4; a book's authors and series as `references: [{id, kind, title}]`. A track's `effective_artwork` already falls back to its album's.
 - **Shards:** `GET catalogue/shards` gives `root`, 64 `{index, id}` and `articles`, to a `media_viewer`. `GET catalogue/shards/<id>` (SHA-256, immutable) gives entries without availability or artwork URLs, with `added_ns`. A superseded id is `404 stale_shard`: read the list again.
