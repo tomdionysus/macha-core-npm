@@ -10,11 +10,11 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **In hand: Home's pause at launch.** The whole lists themselves are mended: mapped and sorted in slices (`3394a34`), read in pages of 200 (`008a8ec`), and timed on the A85 (`COMPLETED.md`): the longest task in any of the five lists' loads is 14 to 41 ms. A pause of 246 to 251 ms is still there at launch, ending at the phone's `home-value=set` mark; pages did not change it.
 - That mark is a React effect on `home.value`, so it comes after the screen has drawn its rails: drawing them may be part of the pause.
-- Core has a share, not found yet: in Node without the JIT, on made-up entries, the **first** `home()` of a process holds the thread 157 to 247 ms (five processes), and the second 12 to 17 (121 once, on a busy Mac). The ten parses are 1 to 9 ms each on the first, so it is something else done once. Script: `home2.mjs` in the scratchpad.
+- Core's own part looks small: in Node without the JIT, on made-up entries at the phone's sizes, `home()` never holds the thread longer than 10 to 18 ms, on the first call or the second (five processes, 2026-12-23). Not measured on the phone. An earlier 157 to 247 ms on the first call was Node loading its own `Headers`, not core.
 
 Next:
-1. Core: find what the first `home()` does once, and mend it (test red first).
-2. Core: answer the phone (it waits on this), and tell it what its mark includes.
+1. Phone: asked (2026-12-23) to take the time as `media.home()` resolves, before React state is set. If the pause comes after that, it is the drawing of the rails, and the phone's; if before, core's.
+2. Core: only if it is before. Nothing else here waits on core.
 3. Phone and Tizen TV: both have the sliced sort wired, uncommitted until core is on npm. Tizen TV has not run it on a set yet, and will time its A to Z index and Search.
 
 **Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
