@@ -10,6 +10,15 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ## On `develop`, not released
 
+### The shard cache made faster, from the A85's timings (2026-12-23)
+
+- **One pause between them.** `TimeSlices.pause` is shared by all work waiting on it. Before, each of four shard readers took its own 4 ms when the host ran their timers back to back.
+- **No collator for most titles.** `TitleOrderKey.plain` orders them with `<`. Listing 50,000 fake titles made 387,000 collator calls and now makes none. `normalize` is skipped for ASCII titles.
+- Sorting and merging look at the clock every 8 items, not 32.
+- `FakeCatalogueLists` works out when a title was added instead of building two arrays, which took 12 ms here without the JIT and is now 0.2 ms.
+- Measured on a busy Mac, Node without its JIT, shards built beforehand: the longest `refresh` turn fell from 27 to 10 ms, its work from 127 to 87 ms; listing everything only from 860 to 786 ms. Not measured on the A85 yet.
+- 1652 tests in 92 files, typecheck, `lint:platform`. 14 guards broken, all caught, one only after its missing test was added. The random-pair ordering test and the shared-pause test were not red before the change: the first was already true of the collator, the second needed its fake host corrected, and both were then seen to fail with their guards broken. Fakes only.
+
 ### A page says where it starts (2026-12-22)
 
 - **`CataloguePage.offset`**, required: the position of the page's first item in the whole list, however it was asked for. Macha sends it on every page. It lets an A to Z strip jump inside a `WindowedList`. A page without it is a node too old.

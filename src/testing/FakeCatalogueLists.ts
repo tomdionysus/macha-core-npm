@@ -17,6 +17,16 @@ const YEARS = 75;
 /** Prime, so a step of it visits every title once, in no order a title sort would give. */
 const STRIDE = 7919;
 
+/** What times `value` is 1 modulo `modulus`, by Euclid; the two must share no factor. */
+function inverse(value: number, modulus: number): number {
+  let [low, high, a, b] = [value, modulus, 1, 0];
+  while (high !== 0) {
+    const times = Math.floor(low / high);
+    [low, high, a, b] = [high, low - times * high, b, a - times * b];
+  }
+  return a < 0 ? a + modulus : a;
+}
+
 /**
  * A catalogue of `count` films, answered as a node with the list routes
  * does, for measuring a view on a very large library. It answers from
@@ -27,16 +37,12 @@ const STRIDE = 7919;
  */
 export class FakeCatalogueLists implements CatalogueListApi {
   private revision = 1;
-  /** By title position: when it was added, first to last. */
-  private readonly addedRank: number[];
-  /** By when it was added: its title position. */
-  private readonly byAdded: number[];
+  /** A step of it by title position is one title by when it was added: `STRIDE` undone. */
+  private readonly unstride: number;
 
   constructor(private readonly count: number) {
     if (count % STRIDE === 0 && count > 0) throw new RangeError(`count must not be a multiple of ${STRIDE}.`);
-    this.byAdded = Array.from({ length: count }, (_, rank) => (rank * STRIDE) % count);
-    this.addedRank = new Array<number>(count).fill(0);
-    this.byAdded.forEach((position, rank) => { this.addedRank[position] = rank; });
+    this.unstride = inverse(STRIDE, count);
   }
 
   /** As if one title was edited: a new root, and one new shard. */
@@ -84,6 +90,11 @@ export class FakeCatalogueLists implements CatalogueListApi {
     return items;
   }
 
+  /** The title position of what was added at `rank`, first to last. */
+  private byAdded(rank: number): number {
+    return (rank * STRIDE) % this.count;
+  }
+
   private root(): string {
     return `root-${this.revision}`;
   }
@@ -102,8 +113,8 @@ export class FakeCatalogueLists implements CatalogueListApi {
     switch (sort) {
       case 'title': case 'year': return rank;
       case '-title': return last - rank;
-      case 'added': return this.byAdded[rank]!;
-      case '-added': return this.byAdded[last - rank]!;
+      case 'added': return this.byAdded(rank);
+      case '-added': return this.byAdded(last - rank);
       case '-year': {
         // Years run with the titles, so a year is a block: the blocks are
         // taken last to first, each in title order.
@@ -132,7 +143,7 @@ export class FakeCatalogueLists implements CatalogueListApi {
     const word = WORDS[Math.floor((position * WORDS.length) / this.count)]!;
     const article = position % 7 === 0 ? 'The ' : position % 11 === 0 ? "L'" : '';
     const title = `${article}${word} ${position}`;
-    const added = this.addedRank[position]! + 1;
+    const added = ((position * this.unstride) % this.count) + 1;
     return {
       id: `film-${position}`, kind: 'movie', title, sort_title: title, synopsis: '', parent_id: null, year: this.year(position),
       season_number: null, episode_number: null, disc_number: null, track_number: null, aliases: [], external_ids: {}, media_ids: [],

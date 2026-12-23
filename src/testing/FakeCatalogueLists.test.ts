@@ -23,6 +23,11 @@ describe('FakeCatalogueLists', () => {
     expect(items.map(({ id }) => id)).toEqual(expected.map(({ id }) => id));
   });
 
+  it.each([1, 2, 25, 499, 500, 8000])('adds each of %i titles once, in the order it was added', async (count) => {
+    const { items } = await new FakeCatalogueLists(count).page({ kind: 'movie', sort: 'added', limit: 1000 });
+    expect(items.map(({ added_ns }) => added_ns)).toEqual(items.map((_, rank) => rank + 1));
+  });
+
   it('answers a window by offset, reads on by cursor, and has nothing past the end', async () => {
     const lists = new FakeCatalogueLists(25);
     const query = { kind: 'movie', sort: 'title', limit: 10 } as const;

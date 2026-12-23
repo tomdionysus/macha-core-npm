@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { alphabetIndexKey, availableAlphabetKeys, compareIndexedTitles, indexedTitle, sortMediaByIndexedTitle } from './titleIndex.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  alphabetIndexKey, availableAlphabetKeys, compareIndexedTitles, compareTitleOrderKeys, indexedTitle, sortMediaByIndexedTitle, titleOrderKey,
+} from './titleIndex.js';
 import type { MediaSummary } from './types.js';
 
 const ENGLISH = ['the', 'an', 'a'];
@@ -132,5 +134,50 @@ describe('the list of articles', () => {
     expect(indexedTitle('Then', ['the'])).toBe('Then');
     expect(indexedTitle('Bee Movie', ['.*', 'b.e'])).toBe('Bee Movie');
     expect(indexedTitle('The A Team', ['the', 'a'])).toBe('A Team');
+  });
+});
+
+describe('ordering without the collator, a slow native call on a phone', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Repeatable, so a failure can be looked at. */
+  function random(seed: number) {
+    let state = seed;
+    return (below: number) => {
+      state = (state * 48271) % 2147483647;
+      return state % below;
+    };
+  }
+
+  it('orders as the collator does', () => {
+    const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+    const pick = random(7);
+    const ascii = Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index));
+    const pieces = [
+      ...ascii, 'a', 'B', 'b', '0', '00', '007', '7', '10', '9', '123456789012345678901234567890', ' ', ' ',
+      '\u00e9', 'e\u0301', '\u00c5', '\u00f1', '\u0130', '\u00f8', '\u00df', '\u00e6', '\u2019', '\u2013', '\u00bd', '\u00b2', '\u3042', '\u0416', '\u0345', '\u0363', '\t',
+    ];
+    const text = () => Array.from({ length: pick(7) }, () => pieces[pick(pieces.length)]).join('');
+    const wrong: string[] = [];
+    for (let round = 0; round < 60_000; round += 1) {
+      // Alike at the start, so the comparison gets past the first character.
+      const start = text();
+      const [a, b] = [`M${start}${text()}`.trim(), `M${start}${text()}`.trim()];
+      const expected = Math.sign(collator.compare(a, b));
+      if (Math.sign(compareTitleOrderKeys(titleOrderKey(a, []), titleOrderKey(b, []))) !== expected) wrong.push(JSON.stringify([a, b, expected]));
+    }
+    expect(wrong.slice(0, 5)).toEqual([]);
+  });
+
+  it('asks it only about a title it cannot order itself', () => {
+    const compare = vi.spyOn(Intl.Collator.prototype, 'compare', 'get');
+    const order = (a: string, b: string) => compareIndexedTitles(a, b, ENGLISH);
+    expect(order('Am\u00e9lie', 'Amistad')).toBeLessThan(0);
+    expect(order('Rocky 2', 'Rocky 10')).toBeLessThan(0);
+    expect(order('Mission: Impossible', 'Mission to Mars')).toBeGreaterThan(0);
+    expect(order('Alien', 'Alien')).toBe(0);
+    expect(compare).not.toHaveBeenCalled();
+    expect(order('M\u00f8ller', 'Moon')).not.toBe(0);
+    expect(compare).toHaveBeenCalled();
   });
 });

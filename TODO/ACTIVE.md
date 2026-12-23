@@ -8,11 +8,32 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**In hand, waiting on others:** the windowed list and the page `offset` are pushed (`79d9c95`, `fc90145`), not released, and `dist` is built from them (2026-12-23). The phone moves to them, builds a windowed grid on the fake 50,000, and times it and the parse of one shard on the A85. Macha says which node serves the routes; then core runs one contract test against it. No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes. Ask the phone before each rebuild of `dist`.
+**In hand:** the windowed list for very large libraries, not released. What it does and its gate counts are in `COMPLETED.md`. Next, in order:
+1. Core: rebuild `dist` with the faster shard cache, once the phone says no bundle is building (ask before every rebuild). `dist` is at `fc90145`.
+2. Phone: time it again on the A85 against the table below, with the 64 fake shards built before the probe starts, since the fake makes them on the same thread. Its windowed Films grid is not committed.
+3. Macha: say which node serves the routes. Core then runs one contract test against it, from the cases in `CatalogueListApi.test.ts`.
+
+A85 timings from the phone (2026-12-23; Android 12, Hermes release, `dist` `fc90145`, 50,000 fake titles, page delay 300 ms; its probe reads no lower than about 12 ms):
+
+| What | Total | Longest task |
+|---|---|---|
+| Grid, eight swipes | first titles at 1 s | 99th percentile frame 26 ms, worst 89 ms, 2% janky (0.14.1: 99th percentile 1050 ms) |
+| `JSON.parse` of a shard, 249,659 characters | 7.5 ms | the same |
+| `refresh()` | 553 ms | 59 ms |
+| `find('movie', '')`, 50,000 hits | 17.7 s | 21 ms |
+| `find('movie', 'mead')`, 1,923 hits | 559 ms | 36 ms |
+
+Open: whether the collator is what makes `find` slow there. It is a native call in Hermes, and nobody has timed it on the A85. If `find` is still slow without it, the wait for a frame at each pause is the rest, and the phone can try another `yieldToHost`.
+
+No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes.
 
 **Before it**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`.
 
 Decisions, with reasons:
+- A list with no filter text is a `WindowedList`, never `find(kind, '')`: the server has it sorted already, and sorting 50,000 titles on a phone takes seconds however it is sliced.
+- Work done side by side shares one pause and one budget. With a budget each, four shard readers held the thread four times as long.
+- The slice stays at 4 ms. Raising it would hide slow work behind longer tasks, against Tom's ruling; make the work cheaper first.
+- Titles of Latin letters, digits and ASCII punctuation are ordered by a string `<` can compare, in the collator's own order (tested on 60,000 random pairs). Any other title goes to the collator.
 - When the catalogue changes, `WindowedList` shows each page as it was until its replacement arrives, so nothing jumps or blanks. Two pages may briefly hold the same item, so a row is keyed by position.
 - Only a root not seen before makes held pages stale. Nodes a sync has not reached answer an older root for a while, and each swing between the two would read the window again. `refresh()` forgets the roots seen, for a catalogue put back as it was.
 - A window reads a page twice at most, so an import that changes the root with every answer cannot keep it reading.

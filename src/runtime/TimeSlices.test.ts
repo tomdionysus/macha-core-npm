@@ -44,6 +44,42 @@ describe('TimeSlices', () => {
     }
     expect(pause.mock.calls.length).toBeGreaterThan(10);
     // The budget, and at most one run or stretch of merging over it.
-    expect(longest).toBeLessThan(7);
+    expect(longest).toBeLessThan(4.5);
+  });
+
+  it('gives work done side by side one budget between them, not one each', async () => {
+    // A host may run everything that waits back to back, before it draws again.
+    const waiting: Array<() => void> = [];
+    let now = 0;
+    const work = new TimeSlices(() => now, () => new Promise((resolve) => { waiting.push(resolve); }), 4);
+    let left = 4;
+    const worker = async () => {
+      for (let step = 0; step < 100; step += 1) {
+        now += 0.1;
+        if (work.due()) await work.pause();
+      }
+      left -= 1;
+    };
+    const done = Promise.all([worker(), worker(), worker(), worker()]);
+    let longest = 0;
+    while (left > 0) {
+      const before = now;
+      for (const release of waiting.splice(0)) {
+        release();
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+      }
+      longest = Math.max(longest, now - before);
+    }
+    await done;
+    expect(now).toBeCloseTo(40);
+    expect(longest).toBeLessThan(5);
+  });
+
+  it('can pause again after the host failed to', async () => {
+    let fails = true;
+    const work = new TimeSlices(() => 0, async () => { if (fails) throw new Error('host'); });
+    await expect(work.pause()).rejects.toThrow('host');
+    fails = false;
+    await expect(work.pause()).resolves.toBeUndefined();
   });
 });

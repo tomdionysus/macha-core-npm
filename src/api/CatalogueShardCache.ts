@@ -13,7 +13,11 @@ const MAX_LIST_READS = 3;
 
 const COMBINING_MARKS = /\p{M}/gu;
 
+const ASCII = /^[ -~]*$/;
+
 function folded(text: string): string {
+  // Most titles, and `normalize` is a slow native call on a phone.
+  if (ASCII.test(text)) return text.toLowerCase();
   return text.normalize('NFKD').replace(COMBINING_MARKS, '').toLowerCase();
 }
 

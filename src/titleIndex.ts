@@ -49,7 +49,9 @@ export function indexedTitle(title: string, articles: TitleArticles): string {
 }
 
 function foldedInitial(title: string, articles: TitleArticles): string {
-  return indexedTitle(title, articles)
+  const indexed = indexedTitle(title, articles);
+  if (PLAIN.test(indexed)) return indexed.slice(0, 1).toUpperCase();
+  return indexed
     .normalize('NFKD')
     .replace(COMBINING_MARKS, '')
     .slice(0, 1)
@@ -61,19 +63,53 @@ export function alphabetIndexKey(title: string, articles: TitleArticles): Alphab
   return /^[A-Z]$/.test(initial) ? initial as AlphabetIndexKey : 'other';
 }
 
+const PLAIN = /^[ -~]*$/;
+/** Combining marks the collator passes over. Others among them order as letters. */
+const ACCENTS = /[\u0300-\u0338]/g;
+/** ICU's order for them: after a space, before a digit. */
+const PUNCTUATION = '_-,;:!?.\'"()[]{}@*/\\&#%`^+<=>|~$';
+const LONGEST_NUMBER = 26;
+
+/**
+ * A string that `<` orders as `TITLE_COLLATOR` orders the text, for text of
+ * Latin letters, digits and ASCII punctuation; `undefined` for any other.
+ * Punctuation becomes `!` to `@`, in ICU's order, and a number starts with a
+ * capital that says how long it is, so a longer one comes later.
+ */
+function plainOrder(text: string): string | undefined {
+  const letters = PLAIN.test(text) ? text : text.normalize('NFD').replace(ACCENTS, '');
+  if (!PLAIN.test(letters)) return undefined;
+  let fits = true;
+  const order = letters.toLowerCase().replace(/0*(\d+)|[^a-z ]/g, (found: string, digits?: string) => {
+    if (digits === undefined) return String.fromCharCode(33 + PUNCTUATION.indexOf(found));
+    if (digits.length > LONGEST_NUMBER) fits = false;
+    return String.fromCharCode(64 + digits.length) + digits;
+  });
+  return fits ? order : undefined;
+}
+
 /** What a title is ordered by, worked out once instead of at every comparison. */
 export interface TitleOrderKey {
   bucket: number;
   indexed: string;
+  /** `indexed` as a string `<` can order, when it has one. */
+  plain?: string;
   title: string;
 }
 
 export function titleOrderKey(title: string, articles: TitleArticles): TitleOrderKey {
-  return { bucket: ALPHABET_ORDER.get(alphabetIndexKey(title, articles)) ?? 0, indexed: indexedTitle(title, articles), title };
+  const indexed = indexedTitle(title, articles);
+  return { bucket: ALPHABET_ORDER.get(alphabetIndexKey(title, articles)) ?? 0, indexed, plain: plainOrder(indexed), title };
+}
+
+function compareIndexed(a: TitleOrderKey, b: TitleOrderKey): number {
+  if (a.plain === undefined || b.plain === undefined) return TITLE_COLLATOR.compare(a.indexed, b.indexed);
+  if (a.plain === b.plain) return 0;
+  return a.plain < b.plain ? -1 : 1;
 }
 
 export function compareTitleOrderKeys(a: TitleOrderKey, b: TitleOrderKey): number {
-  return a.bucket - b.bucket || TITLE_COLLATOR.compare(a.indexed, b.indexed) || TITLE_COLLATOR.compare(a.title, b.title);
+  return a.bucket - b.bucket || compareIndexed(a, b) || (a.title === b.title ? 0 : TITLE_COLLATOR.compare(a.title, b.title));
 }
 
 export function compareIndexedTitles(a: string, b: string, articles: TitleArticles): number {

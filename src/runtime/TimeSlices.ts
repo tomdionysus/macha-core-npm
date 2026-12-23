@@ -2,16 +2,18 @@ import { endIfAborted } from '../errors.js';
 
 /** Short enough to leave most of a 60 Hz frame to the view. */
 const DEFAULT_BUDGET_MS = 4;
-/** Sorted without looking at the clock. */
-const RUN = 32;
+/** Sorted, or merged, without looking at the clock. A comparison can be a slow native call. */
+const RUN = 8;
 
 /**
  * Long work done a few milliseconds at a time, so the thread that draws is
  * never held. Ask `due` after each small step, and `pause` when it is. Work
- * that shares one of these shares its budget.
+ * that shares one of these shares its budget, side by side too: all of it
+ * waits for the same pause.
  */
 export class TimeSlices {
   private since: number;
+  private pausing?: Promise<void>;
 
   constructor(
     private readonly now: () => number,
@@ -28,9 +30,18 @@ export class TimeSlices {
 
   /** Rejects if the work was cancelled meanwhile. */
   async pause(signal?: AbortSignal): Promise<void> {
-    await this.yieldToHost();
-    this.since = this.now();
+    this.pausing ??= this.yielded();
+    await this.pausing;
     endIfAborted(signal);
+  }
+
+  private async yielded(): Promise<void> {
+    try {
+      await this.yieldToHost();
+    } finally {
+      this.since = this.now();
+      this.pausing = undefined;
+    }
   }
 
   /** A sorted copy. Ties keep their order. */
