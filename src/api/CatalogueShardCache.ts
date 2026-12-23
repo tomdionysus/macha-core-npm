@@ -11,6 +11,9 @@ const MAX_SHARD_READS = 4;
 /** How many shard lists one refresh reads, when shards are superseded as it reads them. */
 const MAX_LIST_READS = 3;
 
+/** Titles looked at between looks at the clock, which costs more than looking at a title. */
+const TITLES_A_LOOK = 16;
+
 const COMBINING_MARKS = /\p{M}/gu;
 
 const ASCII = /^[ -~]*$/;
@@ -150,9 +153,10 @@ export class CatalogueShardCache {
     const articles = this.words;
     const hits: Hit[] = [];
     for (const { items } of [...this.held.values()]) {
-      for (const { item, title } of items) {
+      for (let index = 0; index < items.length; index += 1) {
+        const { item, title } = items[index]!;
         if (item.kind === kind && title.includes(wanted)) hits.push({ item, key: titleOrderKey(item.title, articles) });
-        if (this.slices.due()) await this.slices.pause(signal);
+        if (index % TITLES_A_LOOK === 0 && this.slices.due()) await this.slices.pause(signal);
       }
     }
     return (await this.slices.sort(hits, comparison(sort), signal)).map(({ item }) => item);
@@ -234,7 +238,7 @@ export class CatalogueShardCache {
     for (const item of items as readonly unknown[]) {
       if (!isShardItem(item)) return undefined;
       read.push({ item, title: folded(item.title) });
-      if (this.slices.due()) await this.slices.pause(signal);
+      if (read.length % TITLES_A_LOOK === 0 && this.slices.due()) await this.slices.pause(signal);
     }
     return read;
   }

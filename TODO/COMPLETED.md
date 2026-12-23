@@ -8,6 +8,13 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## The title filter looks at the clock less (2026-12-23, not released)
+
+`CatalogueShardCache.find` and the shard fold asked `TimeSlices.due()` after every title. The clock is cheap (15 ms for 50,000 reads on the A85), but the calls around it were over half of the filter's work in Node without its JIT. They now ask once every 16 titles. Not yet timed on the phone.
+
+- **Test changed too:** the 50,000-title test counted each clock read as work, so it could not see this. Looking at a title is now the work, and reads are counted apart.
+- **Gate:** 1653 tests in 92 files on corvus-jupiter, typecheck, `lint:platform`; one test red first; seven guards broken, all caught.
+
 ## Dependencies to their latest (2026-12-23, not released)
 
 Tom's order of 2026-12-23, relayed by the coordinator. vitest and `@vitest/coverage-v8` 3.2.7 to 5.1.2, TypeScript 5.9.3 to 7.1.2, and everything under them. All are for development: the published package depends on nothing, so no release is needed for this.

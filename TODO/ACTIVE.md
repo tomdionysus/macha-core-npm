@@ -9,7 +9,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
 **In hand:** the windowed list for very large libraries, not released. What it does and its gate counts are in `COMPLETED.md`. Next, in order:
-1. Core: make `find` and the shard fold look at the clock once every several titles, not after each (test first, budget kept at 4 ms). Then `npm run build`, after asking the phone.
+1. Core: `npm run build` with the clock looked at once every 16 titles, when the phone says no bundle is building (asked 2026-12-23).
 2. Phone: time `find('movie', 'mead')` once more on that `dist`. Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text. It is tracing two start-up tasks of about 260 ms of its own.
 3. Macha: say which node serves the routes. Core then runs one contract test against it, from the cases in `CatalogueListApi.test.ts`.
 
@@ -25,7 +25,7 @@ A85 timings from the phone (2026-12-23; Android 12, Hermes release, 50,000 fake 
 | 10,000 collator compares | | 52 ms | | |
 | 50,000 reads of `performance.now()` | | 15 ms | | |
 
-About 150 ms of the "mead" filter is work (37 pauses of 4 ms) and the rest is waiting, at about 7 ms a pause: inferred, not measured. In Node without its JIT the same filter's work is 38 ms, and 22 of them are `due()` called after every title; called every 16th, the scan falls from 28 to 8 ms. The clock itself is cheap on the A85, so whether the calls around it cost as much in Hermes is not known until it is timed.
+About 150 ms of the "mead" filter is work (37 pauses of 4 ms) and the rest is waiting, at about 7 ms a pause: inferred, not measured. In Node without its JIT the same filter's work is 38 ms, and 22 of them are `due()` called after every title; called every 16th, the scan falls from 28 to 8 ms. The clock itself is cheap on the A85, so whether the calls around it cost as much in Hermes is not known until it is timed. Built since: `find('movie', 'mead')` works for about 22 ms instead of 43 there, and `refresh()` 47 instead of 60.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
@@ -37,6 +37,7 @@ Decisions, with reasons:
 - A list with no filter text is a `WindowedList`, never `find(kind, '')`: the server has it sorted already, and sorting 50,000 titles on a phone takes seconds however it is sliced.
 - Work done side by side shares one pause and one budget. With a budget each, four shard readers held the thread four times as long.
 - The slice stays at 4 ms. Raising it would hide slow work behind longer tasks, against Tom's ruling; make the work cheaper first.
+- Titles are looked at 16 at a time between looks at the clock. That is a few hundredths of a millisecond on the A85, so the 4 ms budget still holds, with four readers side by side too.
 - The pause stays `setTimeout` 0. Fewer pauses come from less work first; a longer slice or another yield is looked at only if the filter is still slow after that.
 - Titles of Latin letters, digits and ASCII punctuation are ordered by a string `<` can compare, in the collator's own order (tested on 60,000 random pairs). Any other title goes to the collator.
 - When the catalogue changes, `WindowedList` shows each page as it was until its replacement arrives, so nothing jumps or blanks. Two pages may briefly hold the same item, so a row is keyed by position.

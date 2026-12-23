@@ -230,40 +230,55 @@ describe('CatalogueShardCache', () => {
 describe('CatalogueShardCache over fifty thousand titles', () => {
   const COUNT = 50_000;
 
-  /** Every read of the clock is a little work done; the longest run without a pause is the longest task. */
+  /** Looking at a title is the work, several times slower than on a slow phone; reading the clock is counted apart. */
   function counted() {
-    const work = { clock: 0, since: 0, longest: 0, pauses: 0 };
-    const slices = new TimeSlices(() => {
-      work.clock += 0.1;
+    const lists = new FakeCatalogueLists(COUNT);
+    const work = { clock: 0, since: 0, longest: 0, pauses: 0, reads: 0 };
+    const slices = new TimeSlices(() => { work.reads += 1; return work.clock; }, async () => {
       work.longest = Math.max(work.longest, work.clock - work.since);
-      return work.clock;
-    }, async () => {
       work.since = work.clock;
       work.pauses += 1;
     }, 4);
-    return { work, slices };
+    const slow = (title: CatalogueShardItem): CatalogueShardItem => Object.defineProperty({ ...title }, 'kind', {
+      get: () => { work.clock += 0.02; return title.kind; },
+    });
+    const cache = new CatalogueShardCache({
+      shards: () => lists.shards(),
+      shard: async (id) => (await lists.shard(id)).map(slow),
+    }, slices);
+    const restart = () => { Object.assign(work, { since: work.clock, longest: 0, pauses: 0, reads: 0 }); };
+    return { lists, work, cache, restart };
   }
 
   it('reads, filters and sorts in short tasks, and answers what one task would', async () => {
-    const lists = new FakeCatalogueLists(COUNT);
-    const { work, slices } = counted();
-    const cache = new CatalogueShardCache(lists, slices);
+    const { lists, work, cache, restart } = counted();
     await cache.refresh();
-    expect(work.pauses).toBeGreaterThan(COUNT / 100);
-    work.pauses = 0;
-    const found = await cache.find('movie', '');
-    expect(work.pauses).toBeGreaterThan(COUNT / 100);
+    expect(work.pauses).toBeGreaterThan(COUNT / 400);
     expect(work.longest).toBeLessThan(6);
+    restart();
+    const found = await cache.find('movie', '');
+    expect(work.pauses).toBeGreaterThan(COUNT / 400);
+    expect(work.longest).toBeLessThan(6);
+    // More than looking at the titles needs: the sort can pause too.
+    expect(work.reads).toBeGreaterThan(COUNT);
     expect(found).toHaveLength(COUNT);
     const page = await lists.page({ kind: 'movie', sort: 'title', limit: 1000 });
     expect(found.slice(0, 1000).map(({ id }) => id)).toEqual(page.items.map(({ id }) => id));
   });
 
-  it('stops a filter that is no longer wanted', async () => {
-    const { work, slices } = counted();
-    const cache = new CatalogueShardCache(new FakeCatalogueLists(COUNT), slices);
+  it('does not look at the clock after every title, which costs more than looking at the title', async () => {
+    const { work, cache, restart } = counted();
     await cache.refresh();
-    work.pauses = 0;
+    expect(work.reads).toBeLessThan(COUNT / 5);
+    restart();
+    await cache.find('movie', 'mead');
+    expect(work.reads).toBeLessThan(COUNT / 5);
+  });
+
+  it('stops a filter that is no longer wanted', async () => {
+    const { work, cache, restart } = counted();
+    await cache.refresh();
+    restart();
     const left = new AbortController();
     const finding = cache.find('movie', '', 'title', left.signal);
     left.abort();
