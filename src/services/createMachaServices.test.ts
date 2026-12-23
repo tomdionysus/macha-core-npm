@@ -27,7 +27,7 @@ describe('createMachaServices', () => {
     await services.catalogueApi.list();
 
     const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls;
-    expect(String(calls[0]?.[0])).toBe('http://a/api/v1/catalogue/items');
+    expect(String(calls[0]?.[0])).toBe('http://a/api/v1/catalogue/items?limit=200');
     expect(new Headers(calls[0]?.[1]?.headers).get('authorization')).toBe('Bearer secret');
     expect(services.managementAvailable).toBe(true);
   });

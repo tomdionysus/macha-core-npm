@@ -1,5 +1,6 @@
 import { DEFAULT_REQUEST_TIMEOUT_MS, envelopeArray, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString, readJsonBody, readResponseBody } from './httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
+import { abortError } from '../errors.js';
 import { parseErrorEnvelope } from './errorEnvelope.js';
 import { isGatewayConnectionFailure, serverUnreachable } from './serverConnection.js';
 import type {
@@ -29,6 +30,13 @@ import {
   type CatalogueListApi, type CataloguePage, type CataloguePageQuery, type CatalogueShardItem, type CatalogueShardList, type CatalogueShardRef,
 } from './CatalogueListApi.js';
 import { machaHost } from '../runtime/host.js';
+
+/**
+ * How many items one answer of a whole list holds. A device parses an answer
+ * in one task, which nothing can slice, so the list is read in answers short
+ * enough to parse between frames.
+ */
+export const WHOLE_LIST_PAGE = 200;
 
 interface ItemEnvelope {
   items: CatalogueItem[];
@@ -170,10 +178,33 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
   }
 
   async list(kind?: CatalogueKind, parent?: string, signal?: AbortSignal, filter: CatalogueReferenceFilter = {}): Promise<CatalogueItem[]> {
+    if (parent === undefined && filter.author === undefined && filter.series === undefined) return this.wholeList(kind, signal);
     const query = queryString([['type', kind], ['parent', parent], ['author', filter.author], ['series', filter.series]]);
     const suffix = query ? `?${query}` : '';
     const response = await this.getJson<ItemEnvelope>(`/api/v1/catalogue/items${suffix}`, signal);
     return this.items(response).map((item) => this.withAbsoluteArtworkUrls(item));
+  }
+
+  /**
+   * Every item of a kind, a page at a time, in id order. All from this node:
+   * a page that fails fails the list, and the next node starts it again. A
+   * node that ignores `limit` answers everything at once, with no cursor.
+   */
+  private async wholeList(kind: CatalogueKind | undefined, signal: AbortSignal | undefined): Promise<CatalogueItem[]> {
+    const items: CatalogueItem[] = [];
+    const followed = new Set<string>();
+    let cursor: string | undefined;
+    for (;;) {
+      const params = queryString([['type', kind], ['limit', String(WHOLE_LIST_PAGE)], ['cursor', cursor]]);
+      const response = await this.getJson<ItemEnvelope & { next_cursor?: unknown }>(`/api/v1/catalogue/items?${params}`, signal);
+      for (const item of this.items(response)) items.push(this.withAbsoluteArtworkUrls(item));
+      const next = response.next_cursor;
+      if (typeof next !== 'string' || !next) return items;
+      if (followed.has(next)) throw new MachaApiError('Macha catalogue returned the same list cursor twice.', 502, 'invalid_response');
+      followed.add(next);
+      cursor = next;
+      if (signal?.aborted) throw signal.reason ?? abortError();
+    }
   }
 
   async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<CataloguePage> {

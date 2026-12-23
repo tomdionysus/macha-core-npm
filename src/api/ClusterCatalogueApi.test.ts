@@ -82,14 +82,14 @@ describe('ClusterCatalogueApi', () => {
 
     await expect(api.list('movie')).resolves.toEqual([]);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      'http://a/api/v1/catalogue/items?type=movie',
-      'http://b/api/v1/catalogue/items?type=movie',
+      'http://a/api/v1/catalogue/items?type=movie&limit=200',
+      'http://b/api/v1/catalogue/items?type=movie&limit=200',
     ]);
 
     fetchMock.mockClear();
     fetchMock.mockResolvedValue(response({ items: [] }));
     await api.list('movie');
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('http://b/api/v1/catalogue/items?type=movie');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('http://b/api/v1/catalogue/items?type=movie&limit=200');
   });
 
   it('absolutizes a signed artwork capability URL against whichever node actually served it', async () => {

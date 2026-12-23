@@ -1,6 +1,6 @@
 import { MachaConnectionError } from './serverConnection.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MachaCatalogueApi } from './MachaCatalogueApi.js';
+import { MachaCatalogueApi, WHOLE_LIST_PAGE } from './MachaCatalogueApi.js';
 import { fixedBearerToken } from './SessionManager.js';
 import { configureMachaHost } from '../runtime/host.js';
 import { retryableEndpointFailure } from '../cluster/endpointFailure.js';
@@ -48,6 +48,78 @@ describe('MachaCatalogueApi', () => {
       'http://node.test/api/v1/catalogue/items?type=season&parent=show%3Ablack-books',
       expect.objectContaining({ method: 'GET' }),
     );
+  });
+
+  /** A node with `count` movies in id order, answering `limit` and `cursor` as docs/api.md says. */
+  function pagingNode(count: number) {
+    const all = Array.from({ length: count }, (_, index) => ({ ...item, id: `movie:${String(index).padStart(6, '0')}`, kind: 'movie' as const }));
+    const asked: URL[] = [];
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      const request = new URL(url);
+      asked.push(request);
+      const after = request.searchParams.get('cursor');
+      const start = after ? all.findIndex(({ id }) => id > after) : 0;
+      const limit = Number(request.searchParams.get('limit') ?? count);
+      const items = all.slice(start, start + limit);
+      return jsonResponse({ items, next_cursor: start + limit < count ? items[items.length - 1].id : null });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return { all, asked, fetchMock };
+  }
+
+  it('reads a whole list in pages, so no one answer is long to parse', async () => {
+    const { all, asked } = pagingNode(WHOLE_LIST_PAGE * 2 + 1);
+
+    const items = await new MachaCatalogueApi('http://node.test').list('movie');
+
+    expect(items.map(({ id }) => id)).toEqual(all.map(({ id }) => id));
+    expect(asked.map(({ searchParams }) => Object.fromEntries(searchParams))).toEqual([
+      { type: 'movie', limit: String(WHOLE_LIST_PAGE) },
+      { type: 'movie', limit: String(WHOLE_LIST_PAGE), cursor: all[WHOLE_LIST_PAGE - 1].id },
+      { type: 'movie', limit: String(WHOLE_LIST_PAGE), cursor: all[WHOLE_LIST_PAGE * 2 - 1].id },
+    ]);
+  });
+
+  it('takes the whole answer of a node that ignores the limit', async () => {
+    const many = Array.from({ length: WHOLE_LIST_PAGE + 5 }, (_, index) => ({ ...item, id: `show:${index}` }));
+    const fetchMock = vi.fn(async () => jsonResponse({ items: many }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await new MachaCatalogueApi('http://node.test').list('show')).toHaveLength(many.length);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails a whole list whose cursor comes round again, rather than reading for ever', async () => {
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      calls += 1;
+      if (calls > 10) throw new Error('still reading');
+      return jsonResponse({ items: [item], next_cursor: calls % 2 ? 'a' : 'b' });
+    }));
+
+    await expect(new MachaCatalogueApi('http://node.test').list('show')).rejects.toMatchObject({ status: 502, code: 'invalid_response' });
+  });
+
+  it('fails a whole list when a later page fails, never answering part of it', async () => {
+    const { fetchMock } = pagingNode(WHOLE_LIST_PAGE * 2);
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => (url.includes('cursor=') ? jsonResponse({ error: { code: 'catalogue_unavailable' } }, { status: 503 }) : answer(url, init)));
+
+    await expect(new MachaCatalogueApi('http://node.test').list('movie')).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('asks for no further page once cancelled', async () => {
+    const { fetchMock } = pagingNode(WHOLE_LIST_PAGE * 3);
+    const cancel = new AbortController();
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      const response = await answer(url, init);
+      cancel.abort();
+      return response;
+    });
+
+    await expect(new MachaCatalogueApi('http://node.test').list('movie', undefined, cancel.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('names the server when a success body is not the envelope, and stays retryable', async () => {
