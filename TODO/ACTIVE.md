@@ -104,7 +104,7 @@ Next, in order:
 - **Show the node names the server sends.**
 - **Ebooks and deploying are the server's.** Core does neither. Core relays Tom's word and never deploys.
 - **Hard cuts while private**: no deprecation shims. Rebuild the clients instead.
-- **Leading articles only** are dropped, and only at the start of a search. The words are "the", "an" and "a" in the code today; the server's admin-set list replaces them (Tom, 2026-12-22, see *Sorted, paged catalogue lists*).
+- **Leading articles only** are dropped, and only at the start of a search. The words are the server's admin-set list, everywhere (Tom, 2026-12-22; done in `685cf19`, not released).
 - **No facts: retry, bounded, then decide without them.**
 - **The session check on a timer** is the one exception to "never on a timer", because it cancels and cleans up.
 - **An import's source stays by default on clear** (2026-11-01, external sources): core sends no `remove_source`.
