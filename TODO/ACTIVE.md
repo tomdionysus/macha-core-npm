@@ -9,7 +9,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
 **In hand:** the windowed list for very large libraries, not released. What it does and its gate counts are in `COMPLETED.md`. Next, in order:
-1. Phone: a clean rerun on the A85, on `dist` built from `a9b716d`, with 50,000 clock reads timed as well. It is building: **do not rebuild `dist` until it says so**. Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text.
+1. Phone: a clean rerun on the A85, on `dist` built from `a9b716d`, with 50,000 clock reads timed as well. It is measuring now (2026-12-23). Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text.
 2. Core: if reading the clock is dear, read it every few titles in `find`, with the 4 ms budget kept. Otherwise decide on the pause itself. Ask the phone before each rebuild of `dist`.
 3. Macha: say which node serves the routes. Core then runs one contract test against it, from the cases in `CatalogueListApi.test.ts`.
 
@@ -34,7 +34,7 @@ Interim, same phone and titles, `dist` `a9b716d` (2026-12-23):
 
 The collator was about 2 s of the old 17.7 s. The phone infers, from the count of pauses, that waiting for a frame is now most of `find`. Its start-up task (262 to 281 ms) is its own, not the fake catalogue's.
 
-**When the phone says no bundle is building:** run `npm ci` here. The lock file has vitest 5.1.2 and TypeScript 7.1.2, but this checkout's `node_modules` still has the old ones until then. vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
+vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes.
 
