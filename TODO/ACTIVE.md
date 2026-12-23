@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next:
 1. Phone: asked (2026-12-23) to take the time as `media.home()` resolves, before React state is set. If the pause comes after that, it is the drawing of the rails, and the phone's; if before, core's.
 2. Core: only if it is before. Nothing else here waits on core.
-3. Phone and Tizen TV: both have the sliced sort wired, uncommitted until core is on npm. Tizen TV has not run it on a set yet, and will time its A to Z index and Search.
+3. Phone: its sliced sort and launch fix are on its `develop` (`138c7e5`, `f952d38`; it says so, 2026-12-23), built against `dist` `008a8ec`. Tizen TV: wired, uncommitted until core is on npm; it has not run it on a set yet, and will time its A to Z index and Search.
 
 **Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
 1. Phone: nothing for core. Its root pauses with `requestIdleCallback` (`4c02b75`) and its Films grid is windowed (`14cecaf`), both on its `develop`; `4c02b75` was not pushed when it told us. It is tracing two start-up tasks of about 260 ms of its own.
