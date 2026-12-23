@@ -15,6 +15,38 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 - **Test changed too:** the 50,000-title test counted each clock read as work, so it could not see this. Looking at a title is now the work, and reads are counted apart.
 - **Gate:** 1653 tests in 92 files on corvus-jupiter, typecheck, `lint:platform`; one test red first; seven guards broken, all caught.
 
+### A85 timings of the filter
+
+A85 timings from the phone (2026-12-23; Android 12, Hermes release, 50,000 fake titles, shards built before the probe, two runs):
+
+| What | `dist` `fc90145` | `dist` `a9b716d` | Longest task now | Pauses now |
+|---|---|---|---|---|
+| Grid, eight swipes, 99th percentile frame | 26 ms (0.14.1: 1050 ms) | not timed again | | |
+| `refresh()` | 553 ms | 469 to 478 ms | 16 to 22 ms | 41 |
+| `find('movie', 'mead')`, 1,923 hits | 559 ms | 405 to 424 ms | 15 to 17 ms | 35 to 38 |
+| `find('movie', '')`, 50,000 hits | 17.7 s | 8.8 to 9.3 s | 22 ms | 777 to 820 |
+| `JSON.parse` of a shard, 249,659 characters | 7.5 ms | 6.6 ms | | |
+| 10,000 collator compares | | 52 ms | | |
+| 50,000 reads of `performance.now()` | | 15 ms | | |
+
+About 150 ms of the "mead" filter is work (37 pauses of 4 ms) and the rest is waiting, at about 7 ms a pause: inferred, not measured. In Node without its JIT the same filter's work is 38 ms, and 22 of them are `due()` called after every title; called every 16th, the scan falls from 28 to 8 ms. The clock itself is cheap on the A85, so whether the calls around it cost as much in Hermes is not known until it is timed. Built since: `find('movie', 'mead')` works for about 22 ms instead of 43 there, and `refresh()` 47 instead of 60.
+
+Timed on `dist` `5a8511f` (2026-12-23, same probe, two runs): `refresh()` 402 and 424 ms, 34 and 35 pauses; `find('movie', 'mead')` 359 and 302 ms, 31 and 27 pauses; longest task 15 to 20 ms. Less than Node gained.
+
+**The pause was most of what was left.** On React Native 0.86.3 `setTimeout` 0 waits for the next frame (`TimerManager.cpp:102`, `JavaTimerManager.kt:174`): 11.0 ms each on the A85's 90 Hz screen. `requestIdleCallback` queues an idle task on the runtime scheduler with no such wait, behind all other work. `setImmediate` is a microtask there and yields to nothing. Compared by the phone on `dist` `5a8511f`, two runs, 4 ms budget:
+
+| What | `setTimeout` 0 | `requestIdleCallback` |
+|---|---|---|
+| 100 empty pauses | 1101 and 1107 ms | 2.6 and 3.5 ms |
+| `refresh()` | 532 and 486 ms | 161 and 163 ms |
+| `find('movie', 'mead')` | 299 and 335 ms | 106 and 100 ms |
+| Longest slice, `refresh()` | 14.3 and 28.6 ms | 10.1 and 9.0 ms |
+| Longest slice, `find` | 9.3 and 10.3 ms | 13.1 and 4.4 ms |
+| Swiping the grid while finds loop: 99th percentile frame (18 ms with no filter) | 18 and 17 ms | 18 and 18 ms |
+| The same: longest slice | 10.8 and 11.1 ms | 26.4 and 24.5 ms |
+
+**Slices over 4 ms are not core's code**, as far as can be told from here. In Node without its JIT, core never went more than 1.7 ms without looking at the clock, and slices were 4.0 to 4.7 ms, the longest of them holding over 1 ms of garbage collection. One `find` on the A85 kept to 4.4 ms and the next took 13.1 for the same work. That leaves the phone's garbage collection, or its system giving the core to another thread: inferred, not measured. Left alone, since no frame got worse.
+
 ## Dependencies to their latest (2026-12-23, not released)
 
 Tom's order of 2026-12-23, relayed by the coordinator. vitest and `@vitest/coverage-v8` 3.2.7 to 5.1.2, TypeScript 5.9.3 to 7.1.2, and everything under them. All are for development: the published package depends on nothing, so no release is needed for this.
