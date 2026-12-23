@@ -139,7 +139,7 @@ Decided:
 - **`catalogueSortFor(key)`** (core, 2026-12-23, asked by Tizen TV): the order to page a list in for a `MediaSortKey`, so no client writes its own map. None for `relevance`.
 - **Open, `recent`:** the server's `-added` is by first added, while `newestCatalogueFirst` uses `updated_ns`, so a re-catalogued title moves to the top of a whole list and not of a paged one. When a node sends `added_ns`, order whole lists by it too, and by `updated_ns` only without it.
 - **Open, `sort_title`:** the server sorts on it, and core's whole lists on the title shown, so a title with a different `sort_title` can sit elsewhere in a paged list.
-- **Waiting:** `dist` lacks `catalogueSortFor` until the phone agrees to a rebuild; then tell Tizen TV, which drops its own copy.
+- **Whole lists freeze the phone** (Tom, via the phone, 2026-12-23): Films, Shows and Music lock up on the live cluster, where no node pages and `movies()`, `shows()`, `albums()` run. The phone is timing it. In core, nothing on that path is sliced: one `response.json()` of the whole list, then the artwork URLs, the mapping and the sort. Likely fix if the split agrees: read the list in the older nodes' pages by id, which keeps each parse small, and slice the rest with `TimeSlices`.
 - **Ties** (Macha, 2026-12-23): in `-year` and `-added` they stay in ascending title order, then id; only `-title` reverses fully. As core and its fake have it.
 - **How:** tests from the spec, each seen red first; bounded readers; a deadline on every call; transport and clock handed in; no release without Tom's yes.
 
