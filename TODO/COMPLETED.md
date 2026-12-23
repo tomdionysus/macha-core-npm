@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## `catalogueSortFor` (2026-12-23, `fca869b`, not released)
+
+The order to page a list in for a `MediaSortKey`, asked for by Tizen TV, so no client writes its own map. Its test pages core's fake by each `LIBRARY_SORTS` key and compares with `orderMedia` over the whole list. **Gate:** 1657 tests in 92 files on the Mac, typecheck, `lint:platform`; four tests red first. No node has been asked.
+
 ## The title filter looks at the clock less (2026-12-23, not released)
 
 `CatalogueShardCache.find` and the shard fold asked `TimeSlices.due()` after every title. The clock is cheap (15 ms for 50,000 reads on the A85), but the calls around it were over half of the filter's work in Node without its JIT. They now ask once every 16 titles. On the A85 the "mead" filter fell from 405 to 424 ms to 302 to 359, and with `requestIdleCallback` as the pause to 100 to 106 (`ACTIVE.md`).

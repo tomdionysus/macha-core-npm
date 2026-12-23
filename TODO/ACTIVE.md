@@ -8,19 +8,39 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**In hand:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
+**In hand: whole lists hold the phone's thread** (Tom, via the phone, 2026-12-23: Films, Shows and Music still lock up). No node on the live cluster serves the sorted pages, so `movies()`, `albums()` and `tracks()` run. A85, live cluster, `dist` `0432968`, each list alone:
+
+| List | Items | JSON characters | Load, wall | Longest task in core's load | `orderMedia` |
+|---|---|---|---|---|---|
+| movies | 672 | 789,360 | 1624 ms | 15 ms | 15 ms |
+| shows | 147 | 173,435 | 345 ms | 15 ms | 3 ms |
+| albums | 787 | 911,589 | 793 ms | 72 ms | 30 ms |
+| artists | 155 | 85,188 | 659 ms | 12 ms | 5 ms |
+| tracks | 3490 | 4,087,969 | 3398 ms | 68 ms | 100 ms |
+
+In Node without its JIT, on made-up entries (scratch `whole.mjs`; least of 22 rounds, the Mac was very busy), tracks: parse 30 ms, artwork copy 6, joins and summaries 114, sort 43. So the joins come first, not the parse. To build, tests first; **nothing of it is written yet**:
+1. `TimeSlices.map(items, make, signal?)`: a public sliced map, asking `due()` every few items.
+2. `MachaMediaApi` gets a `TimeSlices` as a fourth constructor argument and maps `movies`, `shows`, `artists`, `albums`, `tracks`, `books`, `authors` and `bookSeries` with it. The phone builds its own (`src/api/media.ts:39`); decide whether the argument is required.
+3. `tracks()`: one `musicContext` per album, shared by its tracks, as the album page does. Today each track builds its album's again.
+4. A sliced, cancellable `orderMedia` beside the plain one, from one set of rules. No client calls `MediaSort.order` itself (all four checked).
+5. `createMachaServices`: one `TimeSlices` for the shards and the media API, and on `MachaServices` for a client's own sorts.
+6. Then ask the phone to time it. Read whole lists in pages by id (`limit`, `cursor`) only if the parse is then the longest task: each page is one more round trip, and loads already take 0.3 to 3.4 s.
+
+The phone waits to be told which of its two asks core takes: the sliced sort, and slicing the joins; paging later, if the numbers ask for it.
+
+**Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
 1. Phone: nothing for core. Its root pauses with `requestIdleCallback` (`4c02b75`) and its Films grid is windowed (`14cecaf`), both on its `develop`; `4c02b75` was not pushed when it told us. It is tracing two start-up tasks of about 260 ms of its own.
 2. Core: when Macha says which node serves the list routes, run one contract test against it, from the cases in `CatalogueListApi.test.ts`.
 3. Core: tell web, Android TV and Tizen the articles change (below) as each session starts; the coordinator will point them here. Tell Android TV too to pause with `requestIdleCallback` (`yieldToHost`, or its own `TimeSlices`).
 4. Core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is at `99b4248` and current; its compiled code is that of `5a8511f`, which the phone timed.
+`dist` is at `0432968` and current; it added `catalogueSortFor`, which Tizen TV has been told of. The phone said `dist` is free; ask again before a rebuild.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes.
 
-**Before it**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`.
+**Earlier**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`.
 
 Decisions, with reasons:
 - A list with no filter text is a `WindowedList`, never `find(kind, '')`: the server has it sorted already, and sorting 50,000 titles on a phone takes seconds however it is sliced.
@@ -139,7 +159,6 @@ Decided:
 - **`catalogueSortFor(key)`** (core, 2026-12-23, asked by Tizen TV): the order to page a list in for a `MediaSortKey`, so no client writes its own map. None for `relevance`.
 - **Open, `recent`:** the server's `-added` is by first added, while `newestCatalogueFirst` uses `updated_ns`, so a re-catalogued title moves to the top of a whole list and not of a paged one. When a node sends `added_ns`, order whole lists by it too, and by `updated_ns` only without it.
 - **Open, `sort_title`:** the server sorts on it, and core's whole lists on the title shown, so a title with a different `sort_title` can sit elsewhere in a paged list.
-- **Whole lists freeze the phone** (Tom, via the phone, 2026-12-23): Films, Shows and Music lock up on the live cluster, where no node pages and `movies()`, `shows()`, `albums()` run. The phone is timing it. In core, nothing on that path is sliced: one `response.json()` of the whole list, then the artwork URLs, the mapping and the sort. Likely fix if the split agrees: read the list in the older nodes' pages by id, which keeps each parse small, and slice the rest with `TimeSlices`.
 - **Ties** (Macha, 2026-12-23): in `-year` and `-added` they stay in ascending title order, then id; only `-title` reverses fully. As core and its fake have it.
 - **How:** tests from the spec, each seen red first; bounded readers; a deadline on every call; transport and clock handed in; no release without Tom's yes.
 
