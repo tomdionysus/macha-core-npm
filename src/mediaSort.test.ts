@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_LIBRARY_SORT, DEFAULT_SEARCH_SORT, isMediaSortKey, LIBRARY_SORTS, newestYearFirst, orderMedia, SEARCH_SORTS,
+  catalogueSortFor, DEFAULT_LIBRARY_SORT, DEFAULT_SEARCH_SORT, isMediaSortKey, LIBRARY_SORTS, newestYearFirst, orderMedia, SEARCH_SORTS,
 } from './mediaSort.js';
+import { FakeCatalogueLists } from './testing/FakeCatalogueLists.js';
 import type { MediaSummary } from './types.js';
 
 const ENGLISH = ['the', 'an', 'a'];
@@ -76,5 +77,24 @@ describe('the sort tables', () => {
     expect(isMediaSortKey('relevance', LIBRARY_SORTS)).toBe(false);
     expect(isMediaSortKey('popularity')).toBe(false);
     expect(isMediaSortKey(undefined)).toBe(false);
+  });
+});
+
+describe('catalogueSortFor', () => {
+  it.each(LIBRARY_SORTS.map((sort) => sort.key))('pages a list by %s in the order the whole list has', async (key) => {
+    // More titles than years, so the ties are compared too.
+    const lists = new FakeCatalogueLists(200);
+    const { articles } = await lists.shards();
+    const { items } = await lists.page({ kind: 'movie', sort: catalogueSortFor(key)!, limit: 1000 });
+    const paged = items.map((entry) => item(entry.id, entry.title, entry.year ?? undefined, entry.updated_ns));
+    expect(paged).toHaveLength(200);
+
+    const whole = orderMedia([...paged].sort((a, b) => (a.id < b.id ? -1 : 1)), key, LIBRARY_SORTS, articles);
+
+    expect(ids(paged)).toEqual(ids(whole));
+  });
+
+  it('has no order for relevance, which only a search has', () => {
+    expect(catalogueSortFor('relevance')).toBeUndefined();
   });
 });

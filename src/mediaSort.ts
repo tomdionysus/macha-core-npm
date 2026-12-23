@@ -1,3 +1,4 @@
+import type { CatalogueSort } from './api/CatalogueListApi.js';
 import { newestCatalogueFirst } from './recentMedia.js';
 import { compareIndexedTitles, sortMediaByIndexedTitle, type TitleArticles } from './titleIndex.js';
 import type { MediaSummary } from './types.js';
@@ -69,6 +70,22 @@ export function orderMedia(
 ): MediaSummary[] {
   const sort = sorts.find((candidate) => candidate.key === key);
   return sort ? sort.order(items, articles) : [...items];
+}
+
+/**
+ * The order to ask `CatalogueListApi` for, to page a list as `key` sorts it.
+ * None for relevance, which only a search has.
+ *
+ * `recent` differs in one way: the server orders by when a title was first
+ * added, and `newestCatalogueFirst` by when its entry last changed.
+ */
+export function catalogueSortFor(key: MediaSortKey): CatalogueSort | undefined {
+  switch (key) {
+    case 'title': return 'title';
+    case 'year': return '-year';
+    case 'recent': return '-added';
+    case 'relevance': return undefined;
+  }
 }
 
 /** Whether a stored or received value is a sort `sorts` offers, for reading a saved choice back. */
