@@ -99,7 +99,7 @@ describe('PagedList', () => {
 
   it('fails the call that met an error, and goes on from there on the next', async () => {
     const good = source(30, 10);
-    const fetchPage = vi.fn(good).mockImplementationOnce(good).mockRejectedValueOnce(new TypeError('gone'));
+    const fetchPage = vi.fn((cursor?: string) => good(cursor)).mockImplementationOnce(good).mockRejectedValueOnce(new TypeError('gone'));
     const list = new PagedList(fetchPage);
     await expect(list.loadTo(20)).rejects.toThrow('gone');
     expect(list.items).toHaveLength(10);

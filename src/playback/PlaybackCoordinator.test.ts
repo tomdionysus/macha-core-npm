@@ -720,7 +720,7 @@ describe('Evidence-triggered Direct Play recovery preparation', () => {
     const player = new FakePlayer();
     const primary = session({ sessionId: 'primary', mediaId: 'macha:one', endpoint: { id: 'node-a', baseUrl: 'http://a' } });
     const api = resolver(primary) as ReturnType<typeof resolver> & { prepareOn: ReturnType<typeof vi.fn> };
-    api.prepareOn = vi.fn();
+    api.prepareOn = vi.fn<() => Promise<PlaybackSession | undefined>>();
     const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0 });
 
     await coordinator.start();
@@ -742,7 +742,7 @@ describe('Evidence-triggered Direct Play recovery preparation', () => {
     const api = resolver(primary) as ReturnType<typeof resolver>
       & { prepareAlternate: ReturnType<typeof vi.fn>; recordEndpointFailure: ReturnType<typeof vi.fn> };
     api.prepareAlternate = vi.fn(async () => pending.promise);
-    api.recordEndpointFailure = vi.fn();
+    api.recordEndpointFailure = vi.fn<() => void>();
     const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0 });
 
     await coordinator.start();
@@ -1005,7 +1005,7 @@ describe('PlaybackCoordinator player failures', () => {
   it('retains a genuine ended event within the completion tolerance', async () => {
     const player = new FakePlayer();
     const api = resolver(session()) as ReturnType<typeof resolver> & { failover: ReturnType<typeof vi.fn> };
-    api.failover = vi.fn();
+    api.failover = vi.fn<() => Promise<PlaybackSession>>();
     const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0 });
     await coordinator.start();
 
@@ -1019,7 +1019,7 @@ describe('PlaybackCoordinator player failures', () => {
   it('does not condemn a healthy endpoint when the player proves a decoder failure', async () => {
     const player = new FakePlayer();
     const api = resolver(session({ endpoint: { id: 'node-a', baseUrl: 'http://a' } })) as ReturnType<typeof resolver> & { failover: ReturnType<typeof vi.fn> };
-    api.failover = vi.fn();
+    api.failover = vi.fn<() => Promise<PlaybackSession>>();
     const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0 });
     await coordinator.start();
 
@@ -1182,7 +1182,7 @@ describe('PlaybackCoordinator player failures', () => {
       const api = resolver(primary) as ReturnType<typeof resolver>
         & { prepareAlternate: ReturnType<typeof vi.fn>; recordEndpointFailure: ReturnType<typeof vi.fn> };
       api.prepareAlternate = vi.fn(async () => alternate);
-      api.recordEndpointFailure = vi.fn();
+      api.recordEndpointFailure = vi.fn<() => void>();
       const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0 });
       await coordinator.start();
 
@@ -1331,7 +1331,7 @@ describe('PlaybackCoordinator player failures', () => {
     const initial = session({ mode: 'transcode', seekMs: 30_000 });
     const update = deferred<PlaybackSession>();
     const api = resolver(initial, async () => update.promise) as ReturnType<typeof resolver> & { failover: ReturnType<typeof vi.fn> };
-    api.failover = vi.fn();
+    api.failover = vi.fn<() => Promise<PlaybackSession>>();
     const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 40_000 });
     await coordinator.start();
 
@@ -1361,7 +1361,7 @@ describe('PlaybackCoordinator player failures', () => {
     const initial = session({ mode: 'transcode', seekMs: 30_000 });
     const update = deferred<PlaybackSession>();
     const api = resolver(initial, async () => update.promise) as ReturnType<typeof resolver> & { failover: ReturnType<typeof vi.fn> };
-    api.failover = vi.fn();
+    api.failover = vi.fn<() => Promise<PlaybackSession>>();
     const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 40_000 });
     await coordinator.start();
 
@@ -4784,7 +4784,7 @@ describe('a start that reports progress', () => {
 
   it('closes a start still pending on a page exit', async () => {
     const api = resolver(session({ mode: 'transcode' })) as ReturnType<typeof resolver> & { closePendingForPageExit: ReturnType<typeof vi.fn> };
-    api.closePendingForPageExit = vi.fn();
+    api.closePendingForPageExit = vi.fn<() => void>();
     api.resolve.mockImplementation(() => new Promise(() => undefined));
     const coordinator = new PlaybackCoordinator({
       media: media(), player: new FakePlayer(), resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0,

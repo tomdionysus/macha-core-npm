@@ -8,6 +8,15 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Dependencies to their latest (2026-12-23, not released)
+
+Tom's order of 2026-12-23, relayed by the coordinator. vitest and `@vitest/coverage-v8` 3.2.7 to 5.1.2, TypeScript 5.9.3 to 7.1.2, and everything under them. All are for development: the published package depends on nothing, so no release is needed for this.
+
+- **Audit:** 12 vulnerable packages (4 critical, 2 high, 6 moderate) to none. The 21 advisories were in `vite`, `tinypool`, `cross-spawn`, `brace-expansion`, `source-map-js`, `glob`, `minimatch`, `semver` and `@vitest/mocker`.
+- **Output:** the compiled JavaScript is the same byte for byte. Six declaration files differ, in quotes or in `unknown | undefined` written as `unknown`.
+- **Tests changed, not core:** eight bare `vi.fn()` mocks state their signature, which vitest 5 asks for. One fake in `PagedList.test.ts` wrapped a mock in `vi.fn`, which vitest 5 hands back as the same mock.
+- **Gate:** 1652 tests in 92 files on corvus-neptune (Node 24.23.0), typecheck, `lint:platform`, and a build with `dist:check` in a separate worktree.
+
 ## On `develop`, not released
 
 ### The shard cache made faster, from the A85's timings (2026-12-23)

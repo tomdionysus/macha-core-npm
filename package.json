@@ -55,9 +55,9 @@
     "version": "node scripts/readme-version.mjs && git add README.md"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^3.2.7",
-    "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   },
   "keywords": [
     "macha",

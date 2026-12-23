@@ -34,7 +34,7 @@ Interim, same phone and titles, `dist` `a9b716d` (2026-12-23):
 
 The collator was about 2 s of the old 17.7 s. The phone infers, from the count of pauses, that waiting for a frame is now most of `find`. Its start-up task (262 to 281 ms) is its own, not the fake catalogue's.
 
-**At low priority, in the gaps:** third-party dependencies to their latest releases (Tom's order of 2026-12-23, relayed by the coordinator; not confirmed with Tom here). On a feature branch, with the suite on a claimed Pi; report the audit before and after. All of core's are for development: the published package depends on nothing. Before: 12 vulnerable packages (4 critical, 2 high, 6 moderate).
+**When the phone says no bundle is building:** run `npm ci` here. The lock file has vitest 5.1.2 and TypeScript 7.1.2, but this checkout's `node_modules` still has the old ones until then. vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes.
 
