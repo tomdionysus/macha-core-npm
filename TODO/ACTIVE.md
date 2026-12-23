@@ -8,19 +8,21 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**In hand: whole lists hold the phone's thread** (Tom, via the phone, 2026-12-23: Films, Shows and Music still lock up). No node on the live cluster serves the sorted pages, so `movies()`, `albums()` and `tracks()` run. A85, live cluster, `dist` `0432968`, each list alone:
+**In hand: whole lists hold the phone's thread** (Tom, via the phone, 2026-12-23: Films, Shows and Music still lock up). No node on the live cluster serves the sorted pages, so `movies()`, `albums()` and `tracks()` run. Since `3394a34` they are mapped and sorted in slices (`COMPLETED.md`). The phone's A85 timings on that `dist`, 2026-12-23, live macnessa, each list alone, two runs, in ms:
 
-| List | Items | JSON characters | Load, wall | Longest task in core's load | `orderMedia` |
-|---|---|---|---|---|---|
-| movies | 672 | 789,360 | 1624 ms | 15 ms | 15 ms |
-| shows | 147 | 173,435 | 345 ms | 15 ms | 3 ms |
-| albums | 787 | 911,589 | 793 ms | 72 ms | 30 ms |
-| artists | 155 | 85,188 | 659 ms | 12 ms | 5 ms |
-| tracks | 3490 | 4,087,969 | 3398 ms | 68 ms | 100 ms |
+| List | Items | Load, wall | Longest task in core's load | Same, on `0432968` | Sort in one go | Sliced sort (longest task) | Parse alone |
+|---|---|---|---|---|---|---|---|
+| movies | 672 | 360 | 70-79 | 15 | 19 | 22 (13) | 13 |
+| shows | 147 | 97-101 | 13-17 | 15 | 3.4 | 4 (0-10) | 2.7 |
+| albums | 787 | 613-637 | 75-80 | 72 | 35 | 45-49 (12.5) | 15 |
+| artists | 155 | 572-602 | 23 | 12 | 4-5 | 5-6 (0) | 2.1 |
+| tracks | 3490 | 988-1035 | 201-211 | 68 | 128-131 | 157 (16-17) | 78-80 |
 
-Built 2026-12-23, not released (`COMPLETED.md`): every whole list is mapped in slices, a track's album is worked out once, and `orderMediaInSlices` sorts in slices. **Not timed on a device yet.** `dist` has it since `3394a34`; the phone and Tizen TV are told. Next:
-1. Phone (doing it now; its whole lists fail at run time until `src/api/media.ts:39` passes `slices`): pass its `TimeSlices`, sort outside render, and send the same table again.
-2. Core: read whole lists in pages by id (`limit`, `cursor`) only if the parse is then the longest task: each page is one more round trip, and loads already take 0.3 to 3.4 s. The parse and the artwork copy after it are still one task. Why albums took 72 ms against 15 for movies is not explained.
+The sort is mended. One task in the load is not: about 60 ms (movies) and 120 ms (tracks) of it is not the parse, and is **unexplained**. "Parse alone" is over the summaries' JSON, not the raw answer. Suspects, none proven: the artwork URL copy over every item straight after the parse (`MachaCatalogueApi.list`), what `response.json()` does beyond parsing, a raw answer larger than the summaries, the transfer recorder. Next:
+1. Core: find what the task is, slice what core owns, and answer the phone.
+2. Core: read whole lists in pages by id (`limit`, `cursor`), for tracks at least: its parse alone is 80 ms. Each page is one more round trip, so settle it after 1.
+3. Core: Home's pause of 266 to 283 ms, ending just before `home()` resolves (four launches). Two earlier pauses come from the phone building its services three times; the phone is mending that.
+4. Phone and Tizen TV: both have the sliced sort wired, uncommitted until core is on npm. Tizen TV has not run it on a set yet, and will time its A to Z index and Search.
 
 **Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
 1. Phone: nothing for core. Its root pauses with `requestIdleCallback` (`4c02b75`) and its Films grid is windowed (`14cecaf`), both on its `develop`; `4c02b75` was not pushed when it told us. It is tracing two start-up tasks of about 260 ms of its own.
@@ -28,7 +30,7 @@ Built 2026-12-23, not released (`COMPLETED.md`): every whole list is mapped in s
 3. Core: tell web, Android TV and Tizen the articles change (below) as each session starts; the coordinator will point them here. Tell Android TV too to pause with `requestIdleCallback` (`yieldToHost`, or its own `TimeSlices`).
 4. Core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is at `3394a34` and current. Ask the phone before a rebuild, and tell Tizen TV.
+`dist` is at `3394a34` and current. The phone says it may be rebuilt freely now (2026-12-23); still tell it and Tizen TV when it is.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
@@ -71,7 +73,7 @@ The change, every list `readonly string[] | undefined` and last, required so a f
 
 **Waiting on Macha:** a node with the list routes and the artwork sizes. Both ship together, after 0.97.3 and before 0.98.0. Nothing of the sizes is built there yet, so names may move.
 **Open questions:** none. A release needs Tom's own word.
-**Before rebuilding `dist`:** tell the phone (its request, 2026-12-22); a rebuild lands under whatever bundle it is building through the link.
+**On rebuilding `dist`:** tell the phone and Tizen TV; a rebuild lands under whatever bundle is being built through the link.
 
 ---
 
