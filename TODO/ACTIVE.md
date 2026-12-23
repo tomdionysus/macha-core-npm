@@ -8,9 +8,9 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**In progress:** rebuilding `dist` with the windowed list, once the phone says no bundle is being built. The code is committed and pushed, not released; see `COMPLETED.md`. No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes, and measures the fake catalogue and the parse of one shard on the A85.
+**In hand, waiting on others:** the windowed list and the page `offset` are pushed (`79d9c95`, `fc90145`), not released, and `dist` is built from them (2026-12-23). The phone moves to them, builds a windowed grid on the fake 50,000, and times it and the parse of one shard on the A85. Macha says which node serves the routes; then core runs one contract test against it. No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes. Ask the phone before each rebuild of `dist`.
 
-**Before it**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`. `dist` is built from it.
+**Before it**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`.
 
 Decisions, with reasons:
 - When the catalogue changes, `WindowedList` shows each page as it was until its replacement arrives, so nothing jumps or blanks. Two pages may briefly hold the same item, so a row is keyed by position.
