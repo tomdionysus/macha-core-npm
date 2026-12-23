@@ -4,13 +4,13 @@ Open work for `@machafoundation/core`, rationalised 2026-12-02. Read [HANDOVER.m
 
 Each item says who it waits on. "Tom" means a decision, "core" means core builds it, and a client or the server means evidence or a contract has to come from there first.
 
-## Resume here (2026-12-22)
+## Resume here (2026-12-23)
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
 **In hand:** the windowed list for very large libraries, not released. What it does and its gate counts are in `COMPLETED.md`. Next, in order:
-1. Phone: time it again on the A85 against the table below, on `dist` built from `a9b716d` (2026-12-23), with the shards built before the probe starts, and time the collator alone. Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text.
-2. Core: read those timings, then decide on the pause. Ask the phone before each rebuild of `dist`.
+1. Phone: a clean rerun on the A85, on `dist` built from `a9b716d`, with 50,000 clock reads timed as well. It is building: **do not rebuild `dist` until it says so**. Its windowed Films grid is committed (`14cecaf`). No screen calls `find` with no text.
+2. Core: if reading the clock is dear, read it every few titles in `find`, with the 4 ms budget kept. Otherwise decide on the pause itself. Ask the phone before each rebuild of `dist`.
 3. Macha: say which node serves the routes. Core then runs one contract test against it, from the cases in `CatalogueListApi.test.ts`.
 
 A85 timings from the phone (2026-12-23; Android 12, Hermes release, `dist` `fc90145`, 50,000 fake titles, page delay 300 ms; its probe reads no lower than about 12 ms):
@@ -23,7 +23,18 @@ A85 timings from the phone (2026-12-23; Android 12, Hermes release, `dist` `fc90
 | `find('movie', '')`, 50,000 hits | 17.7 s | 21 ms |
 | `find('movie', 'mead')`, 1,923 hits | 559 ms | 36 ms |
 
-Open: whether the collator is what makes `find` slow there. It is a native call in Hermes, and nobody has timed it on the A85. If `find` is still slow without it, the wait for a frame at each pause is the rest, and the phone can try another `yieldToHost`.
+Interim, same phone and titles, `dist` `a9b716d` (2026-12-23):
+
+| What | Total | Longest task | Pauses |
+|---|---|---|---|
+| `refresh()` | 486 ms | not known: the probe spoiled it | 43 |
+| `find('movie', '')` | 8.7 s | 20 ms | 760 |
+| `find('movie', 'mead')` | 407 ms | 14 ms | 37 |
+| 10,000 collator compares | 52 ms | | |
+
+The collator was about 2 s of the old 17.7 s. The phone infers, from the count of pauses, that waiting for a frame is now most of `find`. Its start-up task (262 to 281 ms) is its own, not the fake catalogue's.
+
+**At low priority, in the gaps:** third-party dependencies to their latest releases (Tom's order of 2026-12-23, relayed by the coordinator; not confirmed with Tom here). On a feature branch, with the suite on a claimed Pi; report the audit before and after. All of core's are for development: the published package depends on nothing. Before: 12 vulnerable packages (4 critical, 2 high, 6 moderate).
 
 No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes.
 
