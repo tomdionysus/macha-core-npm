@@ -10,7 +10,32 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ## Whole lists read in pages (2026-12-23, `008a8ec`, not released)
 
-`MachaCatalogueApi.list` with no parent, author or series reads `WHOLE_LIST_PAGE` (200) items at a time by `limit` and `cursor`, from one node. A page that fails fails the list, so the next node starts it again and no part is ever answered. A cursor that comes round again is a `502`. A node that ignores `limit` answers everything in one, as before. **Gate:** 1680 tests in 92 files, typecheck and `lint:platform`; four of the five new tests red first, the fifth (a node that ignores `limit`) held before and after. Fakes only: not timed on a device, and the 200 is a guess until it is.
+`MachaCatalogueApi.list` with no parent, author or series reads `WHOLE_LIST_PAGE` (200) items at a time by `limit` and `cursor`, from one node. A page that fails fails the list, so the next node starts it again and no part is ever answered. A cursor that comes round again is a `502`. A node that ignores `limit` answers everything in one, as before. **Gate:** 1680 tests in 92 files, typecheck and `lint:platform`; four of the five new tests red first, the fifth (a node that ignores `limit`) held before and after. Not tested against a real node by core; the phone ran it against live macnessa:
+
+A85, 2026-12-23, `dist` `008a8ec`, two cold starts (run 1 / run 2, ms), the meter mended to count a load's last task. Whole lists through core, at 200:
+
+| List | Load, wall | Longest task |
+|---|---|---|
+| movies 672 | 545/927 | 39/35 |
+| shows 147 | 108/207 | 14/22 |
+| albums 787 | 676/775 | 28/34 |
+| artists 155 | 596/383 | 22/16 |
+| tracks 3490 | 2605/3538 | 36/41 |
+
+Raw from the node, no core mapping, by page size (movies 1.39 million characters, 1.76 times the summaries' JSON; tracks 4.14 million):
+
+| | Pages | Wall | Longest parse | Longest task |
+|---|---|---|---|---|
+| movies, no limit | 1 | 309/571 | 29/20 | 58/58 |
+| movies, 100 | 7 | 561/967 | 17/13 | 26/22 |
+| movies, 200 | 4 | 467/710 | 19/16 | 36/34 |
+| movies, 500 | 2 | 331/514 | 15/17 | 50/52 |
+| tracks, no limit | 1 | 815/1045 | 87/90 | 163/174 |
+| tracks, 100 | 35 | 3603/5250 | 9/9 | 38/27 |
+| tracks, 200 | 18 | 2314/3054 | 10/10 | 29/29 |
+| tracks, 500 | 7 | 1389/1604 | 21/17 | 39/40 |
+
+The sliced sort holds the thread 10 to 16 ms.
 
 ## Whole lists mapped and sorted in slices (2026-12-23, not released)
 
