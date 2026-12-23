@@ -1,6 +1,7 @@
 import type { CatalogueSort } from './api/CatalogueListApi.js';
-import { newestCatalogueFirst } from './recentMedia.js';
-import { compareIndexedTitles, sortMediaByIndexedTitle, type TitleArticles } from './titleIndex.js';
+import { compareNewestCatalogue } from './recentMedia.js';
+import type { TimeSlices } from './runtime/TimeSlices.js';
+import { compareTitleOrderKeys, titleOrderKey, type TitleArticles, type TitleOrderKey } from './titleIndex.js';
 import type { MediaSummary } from './types.js';
 
 /**
@@ -17,8 +18,19 @@ export type MediaSortKey = 'relevance' | 'title' | 'year' | 'recent';
 export interface MediaSort {
   /** What a client keys its own wording on. Core names no sort for a viewer. */
   key: MediaSortKey;
-  /** A new array in this order. Never the one passed in. */
-  order(items: readonly MediaSummary[], articles: TitleArticles): MediaSummary[];
+  /** Absent for the order the items came in. */
+  compare?(left: MediaInOrder, right: MediaInOrder): number;
+}
+
+/** An item being sorted. What its title is ordered by is worked out once, and only if a comparison comes to it. */
+export class MediaInOrder {
+  private titleKey?: TitleOrderKey;
+
+  constructor(readonly item: MediaSummary, private readonly articles: TitleArticles) {}
+
+  get title(): TitleOrderKey {
+    return this.titleKey ??= titleOrderKey(this.item.title, this.articles);
+  }
 }
 
 /**
@@ -28,23 +40,25 @@ export interface MediaSort {
  * first would read as newer than everything.
  */
 export function newestYearFirst(items: readonly MediaSummary[], articles: TitleArticles): MediaSummary[] {
-  return [...items].sort((left, right) => {
-    const leftYear = knownYear(left);
-    const rightYear = knownYear(right);
-    if (leftYear !== rightYear) {
-      if (leftYear === undefined) return 1;
-      if (rightYear === undefined) return -1;
-      return rightYear - leftYear;
-    }
-    return compareIndexedTitles(left.title, right.title, articles) || compareIds(left.id, right.id);
-  });
+  return items.map((item) => new MediaInOrder(item, articles)).sort(compareNewestYear).map(({ item }) => item);
+}
+
+function compareNewestYear(left: MediaInOrder, right: MediaInOrder): number {
+  const leftYear = knownYear(left.item);
+  const rightYear = knownYear(right.item);
+  if (leftYear !== rightYear) {
+    if (leftYear === undefined) return 1;
+    if (rightYear === undefined) return -1;
+    return rightYear - leftYear;
+  }
+  return compareTitleOrderKeys(left.title, right.title) || compareIds(left.item.id, right.item.id);
 }
 
 // Relevance is the server's own order. Only a search has one worth keeping.
-const RELEVANCE: MediaSort = { key: 'relevance', order: (items) => [...items] };
-const TITLE: MediaSort = { key: 'title', order: (items, articles) => sortMediaByIndexedTitle([...items], articles) };
-const YEAR: MediaSort = { key: 'year', order: newestYearFirst };
-const RECENT: MediaSort = { key: 'recent', order: newestCatalogueFirst };
+const RELEVANCE: MediaSort = { key: 'relevance' };
+const TITLE: MediaSort = { key: 'title', compare: (left, right) => compareTitleOrderKeys(left.title, right.title) };
+const YEAR: MediaSort = { key: 'year', compare: compareNewestYear };
+const RECENT: MediaSort = { key: 'recent', compare: (left, right) => compareNewestCatalogue(left.item, right.item) };
 
 /** For search results, in the order a control should list them. */
 export const SEARCH_SORTS: readonly MediaSort[] = [RELEVANCE, TITLE, YEAR, RECENT];
@@ -68,8 +82,28 @@ export function orderMedia(
   sorts: readonly MediaSort[],
   articles: TitleArticles,
 ): MediaSummary[] {
-  const sort = sorts.find((candidate) => candidate.key === key);
-  return sort ? sort.order(items, articles) : [...items];
+  const compare = sorts.find((candidate) => candidate.key === key)?.compare;
+  if (!compare) return [...items];
+  return items.map((item) => new MediaInOrder(item, articles)).sort(compare).map(({ item }) => item);
+}
+
+/**
+ * `orderMedia` a few milliseconds at a time, for a thread that draws: a
+ * library of thousands takes longer than a frame to sort on a phone. Rejects
+ * with the signal's reason if it is aborted.
+ */
+export async function orderMediaInSlices(
+  items: readonly MediaSummary[],
+  key: MediaSortKey,
+  sorts: readonly MediaSort[],
+  articles: TitleArticles,
+  slices: TimeSlices,
+  signal?: AbortSignal,
+): Promise<MediaSummary[]> {
+  const compare = sorts.find((candidate) => candidate.key === key)?.compare;
+  if (!compare) return [...items];
+  const entries = await slices.map(items, (item) => new MediaInOrder(item, articles), signal);
+  return slices.map(await slices.sort(entries, compare, signal), ({ item }) => item, signal);
 }
 
 /**

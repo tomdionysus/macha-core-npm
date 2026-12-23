@@ -8,6 +8,13 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Whole lists mapped and sorted in slices (2026-12-23, not released)
+
+`movies()`, `albums()`, `tracks()` and the rest mapped every item in one task, and `orderMedia` sorted in another: up to 72 and 100 ms on the A85. Now `TimeSlices.map` does the mapping, `orderMediaInSlices` the sorting, both cancelled by signal, and `MachaServices.slices` is the one budget. Tracks of an album share one `musicContext`; each used to build its own.
+
+- **Not timed on a device yet.** In Node without its JIT, on 3490 made-up tracks and a busy Mac, before the change: parse 30 ms, artwork copy 6, joins and summaries 114, sort 43.
+- **Gate:** 1675 tests in 92 files on the Mac: 1674 passed, and `titleIndex`'s collator test ran past its 5 s limit with the Mac's load at about 360; it passed alone with a longer limit (8.9 s). Typecheck, `lint:platform`. The new tests were red first, but for the one of `createMachaServices`; that one, the shared context and the sliced sort were each broken on purpose and caught.
+
 ## `catalogueSortFor` (2026-12-23, `fca869b`, not released)
 
 The order to page a list in for a `MediaSortKey`, asked for by Tizen TV, so no client writes its own map. Its test pages core's fake by each `LIBRARY_SORTS` key and compares with `orderMedia` over the whole list. **Gate:** 1657 tests in 92 files on the Mac, typecheck, `lint:platform`; four tests red first. No node has been asked.

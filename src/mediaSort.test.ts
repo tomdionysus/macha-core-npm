@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  catalogueSortFor, DEFAULT_LIBRARY_SORT, DEFAULT_SEARCH_SORT, isMediaSortKey, LIBRARY_SORTS, newestYearFirst, orderMedia, SEARCH_SORTS,
+  catalogueSortFor, DEFAULT_LIBRARY_SORT, DEFAULT_SEARCH_SORT, isMediaSortKey, LIBRARY_SORTS, newestYearFirst, orderMedia, orderMediaInSlices, SEARCH_SORTS,
 } from './mediaSort.js';
+import { TimeSlices } from './runtime/TimeSlices.js';
 import { FakeCatalogueLists } from './testing/FakeCatalogueLists.js';
 import type { MediaSummary } from './types.js';
 
@@ -96,5 +97,35 @@ describe('catalogueSortFor', () => {
 
   it('has no order for relevance, which only a search has', () => {
     expect(catalogueSortFor('relevance')).toBeUndefined();
+  });
+});
+
+describe('orderMediaInSlices', () => {
+  // Ties of every sort: years and times repeat, some are missing, and so do titles.
+  const films = Array.from({ length: 600 }, (_, index) => item(
+    `film-${(index * 7) % 600}`, `${index % 3 ? '' : 'The '}Film ${index % 50}`, index % 5 ? 1990 + (index % 9) : undefined, index % 4 ? index % 11 : undefined,
+  ));
+
+  it.each(SEARCH_SORTS.map((sort) => sort.key))('orders by %s as orderMedia does, in many slices', async (key) => {
+    let now = 0;
+    let pauses = 0;
+    // A look at the clock stands for the few titles handled before it.
+    const slices = new TimeSlices(() => { now += 0.5; return now; }, async () => { pauses += 1; }, 4);
+    const before = ids(films);
+
+    const sorted = await orderMediaInSlices(films, key, SEARCH_SORTS, ENGLISH, slices);
+
+    expect(ids(sorted)).toEqual(ids(orderMedia(films, key, SEARCH_SORTS, ENGLISH)));
+    expect(sorted).not.toBe(films);
+    expect(ids(films)).toEqual(before);
+    if (key !== 'relevance') expect(pauses).toBeGreaterThan(20);
+  });
+
+  it('leaves the order alone for a key the context does not offer, and stops when cancelled', async () => {
+    const slices = new TimeSlices(() => 0, async () => undefined);
+    expect(ids(await orderMediaInSlices(films, 'relevance', LIBRARY_SORTS, ENGLISH, slices))).toEqual(ids(films));
+    const cancelled = new AbortController();
+    cancelled.abort(new Error('left'));
+    await expect(orderMediaInSlices(films, 'title', LIBRARY_SORTS, ENGLISH, slices, cancelled.signal)).rejects.toThrow('left');
   });
 });

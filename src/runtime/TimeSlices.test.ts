@@ -47,6 +47,30 @@ describe('TimeSlices', () => {
     expect(longest).toBeLessThan(4.5);
   });
 
+  it('maps in order, and pauses as it goes', async () => {
+    const { clock, pause, slices: work } = slices();
+    let since = clock.now;
+    let longest = 0;
+    pause.mockImplementation(async () => { longest = Math.max(longest, clock.now - since); since = clock.now; });
+    const input = Array.from({ length: 1000 }, (_, index) => index);
+    await expect(work.map(input, (value) => { clock.now += 0.02; return value * 2; })).resolves.toEqual(input.map((value) => value * 2));
+    expect(pause.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(longest).toBeLessThan(4.5);
+    await expect(work.map([], () => 1)).resolves.toEqual([]);
+  });
+
+  it('stops a map that is cancelled, at its next pause', async () => {
+    const { clock, pause, slices: work } = slices();
+    const cancelled = new AbortController();
+    pause.mockImplementation(async () => { cancelled.abort(new Error('left')); });
+    const make = vi.fn(() => { clock.now += 1; });
+    await expect(work.map(Array.from({ length: 1000 }), make, cancelled.signal)).rejects.toThrow('left');
+    expect(make.mock.calls.length).toBeLessThan(20);
+    const already = vi.fn();
+    await expect(work.map([1], already, cancelled.signal)).rejects.toThrow('left');
+    expect(already).not.toHaveBeenCalled();
+  });
+
   it('gives work done side by side one budget between them, not one each', async () => {
     // A host may run everything that waits back to back, before it draws again.
     const waiting: Array<() => void> = [];

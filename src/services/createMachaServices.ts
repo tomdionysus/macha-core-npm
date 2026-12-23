@@ -36,6 +36,8 @@ export interface MachaServices {
   mediaListApi: MachaMediaListApi;
   /** Finds text anywhere in a title, and holds the articles titles are ordered without. Reads nothing until asked. */
   catalogueShards: CatalogueShardCache;
+  /** The one budget for long work on this thread. Give it to `orderMediaInSlices`, and to a client's own. */
+  slices: TimeSlices;
   playbackResolver: PlaybackResolver;
   serverApi: ServerApi;
   clusterStatusApi: ClusterStatusApi;
@@ -81,15 +83,17 @@ export function createMachaServices(options: MachaServicesOptions): MachaService
   const endpointRouter = new ClusterEndpointRouter(endpointRegistry);
   wireThroughput(endpointRegistry);
   const catalogueApi = new ClusterCatalogueApi(endpointRouter, auth);
-  const catalogueShards = new CatalogueShardCache(catalogueApi, new TimeSlices(() => machaHost().now(), options.yieldToHost ?? nextTask));
+  const slices = new TimeSlices(() => machaHost().now(), options.yieldToHost ?? nextTask);
+  const catalogueShards = new CatalogueShardCache(catalogueApi, slices);
 
   return {
     catalogueApi,
     manageApi: new ClusterManageApi(endpointRouter, auth),
     usersApi: new ClusterUsersApi(endpointRouter, auth),
-    mediaApi: apiOverride ?? new MachaMediaApi(catalogueApi, undefined, () => catalogueShards.articles),
+    mediaApi: apiOverride ?? new MachaMediaApi(catalogueApi, slices, undefined, () => catalogueShards.articles),
     mediaListApi: new MachaMediaListApi(catalogueApi),
     catalogueShards,
+    slices,
     playbackResolver: playbackOverride ?? new ClusterPlaybackResolver(endpointRouter, auth),
     serverApi: new ClusterServerApi(endpointRouter, auth),
     clusterStatusApi: new ClusterStatusRouter(endpointRouter, auth),

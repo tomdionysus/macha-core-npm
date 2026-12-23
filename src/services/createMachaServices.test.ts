@@ -49,6 +49,19 @@ describe('createMachaServices', () => {
     expect(urls.filter((url) => url.pathname.endsWith('/search')).map((url) => url.searchParams.get('q'))).toEqual(['the matrix', 'matrix']);
   });
 
+  it('maps whole lists in the slices it hands out, giving way as the host asked', async () => {
+    let now = 0;
+    configureMachaHost({ storage: memoryStorage(), now: () => { now += 1; return now; } });
+    const items = Array.from({ length: 100 }, (_, index) => ({ id: `m${index}`, kind: 'movie', title: 'Film', artwork: [], media_ids: [], external_ids: {} }));
+    const fetchImpl = (async () => new Response(JSON.stringify({ items }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    const yieldToHost = vi.fn(async () => undefined);
+    const services = createMachaServices({ endpointRegistry: registry(), auth: fixedBearerToken('secret', fetchImpl), yieldToHost });
+    const pause = vi.spyOn(services.slices, 'pause');
+    await expect(services.mediaApi.movies()).resolves.toHaveLength(100);
+    expect(pause).toHaveBeenCalled();
+    expect(yieldToHost).toHaveBeenCalled();
+  });
+
   it('needs no authentication to be constructed', () => {
     expect(() => createMachaServices({ endpointRegistry: registry() })).not.toThrow();
   });

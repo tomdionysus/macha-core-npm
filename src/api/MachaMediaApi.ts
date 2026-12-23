@@ -1,4 +1,4 @@
-import type { ArtworkSource, CatalogueApi, CatalogueItem } from './CatalogueApi.js';
+import type { ArtworkSource, CatalogueApi, CatalogueItem, CatalogueKind } from './CatalogueApi.js';
 import type { MediaApi } from './MediaApi.js';
 import type {
   AlbumDetails,
@@ -9,6 +9,7 @@ import type {
   LibraryHome,
   MediaDetails,
   MediaSummary,
+  MusicHierarchyContext,
   SeasonDetails,
   ShowDetails,
 } from '../types.js';
@@ -18,6 +19,7 @@ import { abortError } from '../errors.js';
 import { DEFAULT_SEARCH_CATEGORIES, SEARCH_CATEGORIES } from '../searchCategories.js';
 import type { MediaSearchOptions } from './MediaApi.js';
 import { isSearchable, searchTerms } from '../searchTerms.js';
+import type { TimeSlices } from '../runtime/TimeSlices.js';
 import type { TitleArticles } from '../titleIndex.js';
 import { albumSummary, bookSummary, episodeSummary, mediaSummary, musicContext, searchHit, seasonSummary, trackSummary } from './mediaMapping.js';
 import { orderBooksByPublication, orderBooksInSeries } from './books.js';
@@ -127,9 +129,14 @@ export class MachaMediaApi implements MediaApi {
   private readonly log = createClientLogger('artwork.api');
   private readonly artworkHost: ArtworkHostPreference;
 
-  /** `articles` is asked at each use, since the server's list arrives after this is built. */
+  /**
+   * Whole lists are mapped in `slices`, so a large library never holds the
+   * thread. `articles` is asked at each use, since the server's list arrives
+   * after this is built.
+   */
   constructor(
     private readonly catalogue: CatalogueApi,
+    private readonly slices: TimeSlices,
     artworkHost: ArtworkHostPreference = new ArtworkHostPreference(),
     private readonly articles: () => TitleArticles = () => undefined,
   ) {
@@ -150,15 +157,15 @@ export class MachaMediaApi implements MediaApi {
   }
 
   async movies(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('movie', undefined, signal)).map((item) => mediaSummary(item));
+    return this.summaries('movie', signal);
   }
 
   async shows(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('show', undefined, signal)).map((item) => mediaSummary(item));
+    return this.summaries('show', signal);
   }
 
   async artists(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('artist', undefined, signal)).map((item) => mediaSummary(item));
+    return this.summaries('artist', signal);
   }
 
   /**
@@ -172,7 +179,7 @@ export class MachaMediaApi implements MediaApi {
     ]);
     if (signal?.aborted) throw abortReason(signal);
     const known = new Map(artists.map((item) => [item.id, item]));
-    return albums.map((item) => albumSummary(item, known));
+    return this.slices.map(albums, (item) => albumSummary(item, known), signal);
   }
 
   /**
@@ -190,7 +197,8 @@ export class MachaMediaApi implements MediaApi {
     ]);
     if (signal?.aborted) throw abortReason(signal);
     const known = new Map([...albums, ...artists].map((item) => [item.id, item]));
-    return tracks.map((item) => trackSummary(item, known));
+    const contexts = new Map<string, MusicHierarchyContext>();
+    return this.slices.map(tracks, (item) => trackSummary(item, known, contexts), signal);
   }
 
   /**
@@ -206,16 +214,16 @@ export class MachaMediaApi implements MediaApi {
     ]);
     if (signal?.aborted) throw abortReason(signal);
     const known = new Map([...authors, ...series].map((item) => [item.id, item]));
-    return books.map((item) => bookSummary(item, known));
+    return this.slices.map(books, (item) => bookSummary(item, known), signal);
   }
 
   async authors(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('author', undefined, signal)).map((item) => mediaSummary(item));
+    return this.summaries('author', signal);
   }
 
   /** Every book series (kind `series`; a TV series is a `show`). */
   async bookSeries(signal?: AbortSignal): Promise<MediaSummary[]> {
-    return (await this.catalogue.list('series', undefined, signal)).map((item) => mediaSummary(item));
+    return this.summaries('series', signal);
   }
 
   async details(id: string, signal?: AbortSignal): Promise<MediaDetails> {
@@ -438,6 +446,10 @@ export class MachaMediaApi implements MediaApi {
 
   invalidateArtwork(ref: ArtworkRef): void {
     this.artworkCache.delete(ref.id);
+  }
+
+  private async summaries(kind: CatalogueKind, signal?: AbortSignal): Promise<MediaSummary[]> {
+    return this.slices.map(await this.catalogue.list(kind, undefined, signal), mediaSummary, signal);
   }
 
   private async loadAncestors(

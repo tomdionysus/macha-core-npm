@@ -121,11 +121,21 @@ export function albumSummary(item: CatalogueItem, known: ReadonlyMap<string, Cat
   return { ...mediaSummary(item), musicContext: musicContext(item, artist) };
 }
 
-export function trackSummary(item: CatalogueItem, known: ReadonlyMap<string, CatalogueItem>): MediaSummary {
+/** `contexts` holds each album's context by id, for tracks mapped together to share. */
+export function trackSummary(
+  item: CatalogueItem,
+  known: ReadonlyMap<string, CatalogueItem>,
+  contexts = new Map<string, MusicHierarchyContext>(),
+): MediaSummary {
   const album = item.parent_id ? known.get(item.parent_id) : undefined;
   if (album?.kind !== 'album') return mediaSummary(item);
-  const artist = album.parent_id ? known.get(album.parent_id) : undefined;
-  return { ...mediaSummary(item), musicContext: musicContext(album, artist?.kind === 'artist' ? artist : undefined) };
+  let context = contexts.get(album.id);
+  if (!context) {
+    const artist = album.parent_id ? known.get(album.parent_id) : undefined;
+    context = musicContext(album, artist?.kind === 'artist' ? artist : undefined);
+    contexts.set(album.id, context);
+  }
+  return { ...mediaSummary(item), musicContext: context };
 }
 
 /** The album's own poster, for a track that carries no artwork of its own. */

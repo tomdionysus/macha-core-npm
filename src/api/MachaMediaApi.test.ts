@@ -3,7 +3,11 @@ import type { CatalogueApi, CatalogueArtwork, CatalogueItem, CatalogueKind, Cata
 import { MachaMediaApi } from './MachaMediaApi.js';
 import { ArtworkHostPreference } from '../state/artworkHost.js';
 import { mapArtwork } from './mediaMapping.js';
+import { TimeSlices } from '../runtime/TimeSlices.js';
 import type { ArtworkRef, AuthorDetails, BookSeriesDetails } from '../types.js';
+
+/** Never due: these tests are about what is answered, not when. */
+const AT_ONCE = new TimeSlices(() => 0, async () => undefined);
 
 function catalogueItem(id: string, kind: CatalogueKind, partial: Partial<CatalogueItem> = {}): CatalogueItem {
   return {
@@ -122,7 +126,7 @@ class FakeCatalogue implements CatalogueApi {
 
 describe('MachaMediaApi', () => {
   it('loads only season summaries for a series detail page', async () => {
-    const api = new MachaMediaApi(new FakeCatalogue());
+    const api = new MachaMediaApi(new FakeCatalogue(), AT_ONCE);
     const details = await api.details('show');
     expect(details.kind).toBe('show');
     if (details.kind !== 'show' || !('seasons' in details)) throw new Error('expected show details');
@@ -136,7 +140,7 @@ describe('MachaMediaApi', () => {
   });
 
   it('threads a signed artwork capability URL through to the mapped ArtworkRef', async () => {
-    const api = new MachaMediaApi(new FakeCatalogue());
+    const api = new MachaMediaApi(new FakeCatalogue(), AT_ONCE);
     const details = await api.details('movie-with-capability-url');
     expect(details.artwork).toEqual({
       poster: { id: 'signed-poster', mimeType: 'image/jpeg', url: '/api/v1/catalogue/artwork/signed-poster?exp=1&sig=abc' },
@@ -144,7 +148,7 @@ describe('MachaMediaApi', () => {
   });
 
   it('loads episode details only when the season page is opened', async () => {
-    const api = new MachaMediaApi(new FakeCatalogue());
+    const api = new MachaMediaApi(new FakeCatalogue(), AT_ONCE);
     const details = await api.details('season-1');
     expect(details.kind).toBe('season');
     if (details.kind !== 'season' || !('episodes' in details)) throw new Error('expected season details');
@@ -163,7 +167,7 @@ describe('MachaMediaApi', () => {
   });
 
   it('resolves series and season ancestry for an episode loaded directly, as a deep link does', async () => {
-    const api = new MachaMediaApi(new FakeCatalogue());
+    const api = new MachaMediaApi(new FakeCatalogue(), AT_ONCE);
     const details = await api.details('episode-1');
     expect(details.kind).toBe('episode');
     expect(details).toEqual(expect.objectContaining({
@@ -178,7 +182,7 @@ describe('MachaMediaApi', () => {
   });
 
   it('maps artist, album and track hierarchy for the Music client', async () => {
-    const api = new MachaMediaApi(new FakeCatalogue());
+    const api = new MachaMediaApi(new FakeCatalogue(), AT_ONCE);
     const artist = await api.details('artist-1');
     expect(artist.kind).toBe('artist');
     if (artist.kind !== 'artist' || !('albums' in artist)) throw new Error('expected artist details');
@@ -194,7 +198,7 @@ describe('MachaMediaApi', () => {
   });
 
   it('lists tracks directly for the top-level Music tracks grid', async () => {
-    const api = new MachaMediaApi(new FakeCatalogue());
+    const api = new MachaMediaApi(new FakeCatalogue(), AT_ONCE);
     const tracks = await api.tracks();
     expect(tracks).toEqual([expect.objectContaining({
       id: 'track-global',
@@ -210,7 +214,7 @@ describe('MachaMediaApi', () => {
     catalogue.list = (kind?: CatalogueKind) => kind === 'movie'
       ? Promise.resolve([catalogueItem('recent', 'movie', { updated_ns: 123456789 })])
       : Promise.resolve([]);
-    const api = new MachaMediaApi(catalogue);
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
     const movies = await api.movies();
     expect(movies[0]?.catalogueUpdatedNs).toBe(123456789);
   });
@@ -223,7 +227,7 @@ describe('MachaMediaApi', () => {
       requests += 1;
       return new Promise<Blob>((resolve) => { resolveArtwork = resolve; });
     };
-    const api = new MachaMediaApi(catalogue);
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
     const ref = { id: 'poster-1', mimeType: 'image/jpeg' };
 
     const first = api.artwork(ref);
@@ -247,7 +251,7 @@ describe('MachaMediaApi', () => {
       requests += 1;
       return new Promise<Blob>((resolve) => { resolveArtwork = resolve; });
     };
-    const api = new MachaMediaApi(catalogue);
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
     const ref = { id: 'poster-priority', mimeType: 'image/jpeg' };
     const consumer = new AbortController();
 
@@ -267,7 +271,7 @@ describe('MachaMediaApi', () => {
     const catalogue = new FakeCatalogue();
     let requests = 0;
     catalogue.artwork = () => Promise.resolve(new Blob([`poster-${++requests}`]));
-    const api = new MachaMediaApi(catalogue);
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
     const ref = { id: 'poster-1', mimeType: 'image/jpeg' };
 
     const first = await api.artwork(ref);
@@ -283,7 +287,7 @@ describe('where artwork can be fetched from', () => {
   it('leads with the signed URL and marks it as needing no header', () => {
     // It is the only entry an image loader that cannot set headers can use,
     // and the server owns fetching, decode and caching for it.
-    const api = new MachaMediaApi(new FakeCatalogue() as unknown as CatalogueApi);
+    const api = new MachaMediaApi(new FakeCatalogue() as unknown as CatalogueApi, AT_ONCE);
 
     expect(api.artworkUrls({ id: 'art-1', mimeType: 'image/jpeg', url: 'https://signed/art-1' })).toEqual([
       { url: 'https://signed/art-1', requiresAuthorization: false },
@@ -301,7 +305,7 @@ describe('where artwork can be fetched from', () => {
       { url: `http://a/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true },
       { url: `http://b/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true },
     ];
-    const api = new MachaMediaApi(catalogue);
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
     const live = `?exp=${Date.now() + 60_000}&sig=abc`;
 
     expect(api.artworkUrls({ id: 'art-1', mimeType: 'image/jpeg', url: `http://a/api/v1/catalogue/artwork/art-1${live}` })).toEqual([
@@ -321,7 +325,7 @@ describe('where artwork can be fetched from', () => {
     // and a real capability off the wire carries thirteen digits.
     const catalogue = new FakeCatalogue();
     catalogue.artworkUrls = (id: string) => [{ url: `http://b/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true }];
-    const api = new MachaMediaApi(catalogue);
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
     const reHosted = (exp: number) => api
       .artworkUrls({ id: 'art-1', mimeType: 'image/jpeg', url: `http://a/api/v1/catalogue/artwork/art-1?exp=${exp}&sig=abc` })
       .some((source) => source.url.startsWith('http://b') && !source.requiresAuthorization);
@@ -342,7 +346,7 @@ describe('where artwork can be fetched from', () => {
       { url: `http://a/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true },
       { url: `http://b/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true },
     ];
-    const api = new MachaMediaApi(catalogue);
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
 
     expect(api.artworkUrls({ id: 'art-1', mimeType: 'image/jpeg', url: 'http://a/api/v1/catalogue/artwork/art-1?exp=1&sig=abc' })).toEqual([
       { url: 'http://a/api/v1/catalogue/artwork/art-1?exp=1&sig=abc', requiresAuthorization: false },
@@ -354,7 +358,7 @@ describe('where artwork can be fetched from', () => {
   it('falls back to node URLs, and says they need the caller\'s header', () => {
     // A flat list of strings would silently 401 here. A caller that cannot
     // send a header has to be able to tell, rather than hope.
-    const api = new MachaMediaApi(new FakeCatalogue() as unknown as CatalogueApi);
+    const api = new MachaMediaApi(new FakeCatalogue() as unknown as CatalogueApi, AT_ONCE);
 
     expect(api.artworkUrls({ id: 'art-1', mimeType: 'image/jpeg' })).toEqual([
       { url: 'http://node/artwork/art-1', requiresAuthorization: true },
@@ -370,7 +374,7 @@ describe('artwork by the width it is drawn at', () => {
     // In no order: nothing says the server sorts them.
     sizes: [{ width: 720, height: 1080 }, { width: 160, height: 240 }, { width: 320, height: 480 }],
   };
-  const lead = (width?: number, of: ArtworkRef = ref) => new MachaMediaApi(new FakeCatalogue()).artworkUrls(of, width)[0].url;
+  const lead = (width?: number, of: ArtworkRef = ref) => new MachaMediaApi(new FakeCatalogue(), AT_ONCE).artworkUrls(of, width)[0].url;
 
   it('asks for the smallest size that covers the width', () => {
     expect(lead(100)).toBe(`${SIGNED}&w=160`);
@@ -389,7 +393,7 @@ describe('artwork by the width it is drawn at', () => {
   it('asks every node for the same size, signed or not', () => {
     const catalogue = new FakeCatalogue();
     catalogue.artworkUrls = (id: string) => ['a', 'b'].map((node) => ({ url: `http://${node}/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true }));
-    const api = new MachaMediaApi(catalogue);
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
     const query = SIGNED.slice(BASE.length);
     const other = BASE.replace('//a', '//b');
     expect(api.artworkUrls(ref, 300)).toEqual([
@@ -478,7 +482,7 @@ describe('keeping an artwork URL byte-identical across an endpoint swap', () => 
     // The property that survives a swap: the catalogue is served by one node
     // and signs the capability with its own host, but the preference wins.
     const api = new MachaMediaApi(
-      catalogueWithNodes(['http://a', 'http://b']),
+      catalogueWithNodes(['http://a', 'http://b']), AT_ONCE,
       new ArtworkHostPreference(storage()),
     );
     api.noteArtworkLoaded(artworkPath('http://b'));
@@ -490,20 +494,20 @@ describe('keeping an artwork URL byte-identical across an endpoint swap', () => 
     // The regression itself. Node ordering is the cluster's streaming
     // preference, and it reverses on a swap; the artwork URL must not.
     const preference = new ArtworkHostPreference(storage());
-    const before = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), preference);
+    const before = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), AT_ONCE, preference);
     const first = before.artworkUrls(ref('http://a'))[0].url;
     before.noteArtworkLoaded(first);
 
-    const after = new MachaMediaApi(catalogueWithNodes(['http://b', 'http://a']), preference);
+    const after = new MachaMediaApi(catalogueWithNodes(['http://b', 'http://a']), AT_ONCE, preference);
     expect(after.artworkUrls(ref('http://b'))[0].url).toBe(first);
   });
 
   it('survives a restart, because the preference is persisted', () => {
     const shared = storage();
-    const first = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), new ArtworkHostPreference(shared));
+    const first = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), AT_ONCE, new ArtworkHostPreference(shared));
     first.noteArtworkLoaded(artworkPath('http://b'));
 
-    const restarted = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), new ArtworkHostPreference(shared));
+    const restarted = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), AT_ONCE, new ArtworkHostPreference(shared));
     expect(restarted.artworkUrls(ref('http://a'))[0].url).toBe(artworkPath('http://b'));
   });
 
@@ -511,8 +515,8 @@ describe('keeping an artwork URL byte-identical across an endpoint swap', () => 
     // It orders URLs the cluster already gave, rather than choosing a node.
     // That is what makes it safe without any failure handling: nothing is
     // added, nothing removed, so failover is untouched.
-    const api = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), new ArtworkHostPreference(storage()));
-    const unordered = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), new ArtworkHostPreference(undefined));
+    const api = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), AT_ONCE, new ArtworkHostPreference(storage()));
+    const unordered = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), AT_ONCE, new ArtworkHostPreference(undefined));
     api.noteArtworkLoaded(artworkPath('http://b'));
 
     const ordered = api.artworkUrls(ref('http://a')).map((source) => source.url);
@@ -522,12 +526,12 @@ describe('keeping an artwork URL byte-identical across an endpoint swap', () => 
   });
 
   it('falls back to the cluster order when nothing has succeeded yet', () => {
-    const api = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), new ArtworkHostPreference(storage()));
+    const api = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), AT_ONCE, new ArtworkHostPreference(storage()));
     expect(api.artworkUrls(ref('http://a'))[0].url).toBe(artworkPath('http://a'));
   });
 
   it('ignores a URL that is not an artwork URL', () => {
-    const api = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), new ArtworkHostPreference(storage()));
+    const api = new MachaMediaApi(catalogueWithNodes(['http://a', 'http://b']), AT_ONCE, new ArtworkHostPreference(storage()));
     api.noteArtworkLoaded('http://b/api/v1/catalogue/items/x');
 
     expect(api.artworkUrls(ref('http://a'))[0].url).toBe(artworkPath('http://a'));
@@ -537,7 +541,7 @@ describe('keeping an artwork URL byte-identical across an endpoint swap', () => 
     // A reverse proxy may mount a node under a path. Splitting on the artwork
     // route recovers the whole base rather than just the origin.
     const api = new MachaMediaApi(
-      catalogueWithNodes(['http://proxy/node-a', 'http://proxy/node-b']),
+      catalogueWithNodes(['http://proxy/node-a', 'http://proxy/node-b']), AT_ONCE,
       new ArtworkHostPreference(storage()),
     );
     api.noteArtworkLoaded(artworkPath('http://proxy/node-b'));
@@ -574,7 +578,7 @@ describe('search hits and their ancestry', () => {
     }
     const catalogue = new Recording([]);
     let articles: string[] | undefined;
-    const api = new MachaMediaApi(catalogue, undefined, () => articles);
+    const api = new MachaMediaApi(catalogue, AT_ONCE, undefined, () => articles);
     await api.search('The Matrix');
     articles = ['the', 'a'];
     await api.search('The Matrix');
@@ -597,7 +601,7 @@ describe('search hits and their ancestry', () => {
     const ALBUM = catalogueItem('album-9', 'album', { title: 'Record' });
 
     it('returns only the kinds asked for', async () => {
-      const api = new MachaMediaApi(new Limited([MOVIE, EPISODE_1, ALBUM, SEASON]));
+      const api = new MachaMediaApi(new Limited([MOVIE, EPISODE_1, ALBUM, SEASON]), AT_ONCE);
       expect((await api.search('xx', undefined, { categories: ['shows'] })).map((hit) => hit.id)).toEqual(['episode-1', 'season-1']);
       expect((await api.search('xx', undefined, { categories: ['movies', 'music'] })).map((hit) => hit.id)).toEqual(['movie-1', 'album-9']);
       expect((await api.search('xx')).map((hit) => hit.id)).toEqual(['movie-1', 'episode-1', 'album-9', 'season-1']);
@@ -605,14 +609,14 @@ describe('search hits and their ancestry', () => {
 
     it('asks nobody when no category is selected', async () => {
       const catalogue = new Limited([MOVIE]);
-      await expect(new MachaMediaApi(catalogue).search('xx', undefined, { categories: [] })).resolves.toEqual([]);
+      await expect(new MachaMediaApi(catalogue, AT_ONCE).search('xx', undefined, { categories: [] })).resolves.toEqual([]);
       expect(catalogue.limits).toEqual([]);
     });
 
     it('asks the server for the kinds, a page of 50, and leaves books out unless asked', async () => {
       const many = Array.from({ length: 120 }, (_, i) => catalogueItem(`m${i}`, 'movie'));
       const catalogue = new Limited(many);
-      const api = new MachaMediaApi(catalogue);
+      const api = new MachaMediaApi(catalogue, AT_ONCE);
       await api.search('xx');
       const narrowed = await api.search('xx', undefined, { categories: ['movies'] });
       await api.search('xx', undefined, { categories: ['books'] });
@@ -627,13 +631,13 @@ describe('search hits and their ancestry', () => {
 
     it('fetches no parent for a hit the filter discarded', async () => {
       const catalogue = new Limited([MOVIE, EPISODE_1]);
-      await new MachaMediaApi(catalogue).search('xx', undefined, { categories: ['movies'] });
+      await new MachaMediaApi(catalogue, AT_ONCE).search('xx', undefined, { categories: ['movies'] });
       expect(catalogue.fetched).toEqual([]);
     });
   });
 
   it('names the series on an episode, with the same context a season page gives', async () => {
-    const api = new MachaMediaApi(new SearchCatalogue([EPISODE_1]));
+    const api = new MachaMediaApi(new SearchCatalogue([EPISODE_1]), AT_ONCE);
     const [hit] = await api.search('episode');
     expect(hit.playbackContext).toEqual({
       series: { id: 'show', title: 'Show' },
@@ -642,7 +646,7 @@ describe('search hits and their ancestry', () => {
   });
 
   it('names the series on a season', async () => {
-    const api = new MachaMediaApi(new SearchCatalogue([SEASON]));
+    const api = new MachaMediaApi(new SearchCatalogue([SEASON]), AT_ONCE);
     const [hit] = await api.search('season');
     expect((hit as { showId?: string }).showId).toBe('show');
     expect(hit.playbackContext).toEqual({
@@ -654,13 +658,13 @@ describe('search hits and their ancestry', () => {
   it('fetches each ancestor once, and none that the search already returned', async () => {
     const show = catalogueItem('show', 'show', { title: 'Show' });
     const catalogue = new SearchCatalogue([show, EPISODE_1, EPISODE_3]);
-    const hits = await new MachaMediaApi(catalogue).search('show');
+    const hits = await new MachaMediaApi(catalogue, AT_ONCE).search('show');
     expect(catalogue.fetched).toEqual(['season-1']);
     expect(hits.map((hit) => hit.playbackContext?.series.title)).toEqual([undefined, 'Show', 'Show']);
   });
 
   it('returns the hit as it was when an ancestor will not load, rather than failing the search', async () => {
-    const api = new MachaMediaApi(new SearchCatalogue([EPISODE_1, SEASON], new Set(['show'])));
+    const api = new MachaMediaApi(new SearchCatalogue([EPISODE_1, SEASON], new Set(['show'])), AT_ONCE);
     const [episode, season] = await api.search('episode');
     expect(episode.playbackContext).toBeUndefined();
     expect(episode.episodeNumber).toBe(2);
@@ -668,7 +672,7 @@ describe('search hits and their ancestry', () => {
   });
 
   it('gives a track its album and artist', async () => {
-    const [hit] = await new MachaMediaApi(new SearchCatalogue([TRACK])).search('ninth');
+    const [hit] = await new MachaMediaApi(new SearchCatalogue([TRACK]), AT_ONCE).search('ninth');
     expect(hit.musicContext).toEqual(expect.objectContaining({
       album: { id: 'album-1', title: 'Album', year: 1999 },
       artist: { id: 'artist-1', title: 'Artist' },
@@ -684,7 +688,7 @@ describe('search hits and their ancestry', () => {
  */
 describe('tracks name their album and artist', () => {
   it('on an album page', async () => {
-    const details = await new MachaMediaApi(new FakeCatalogue()).details('album-1');
+    const details = await new MachaMediaApi(new FakeCatalogue(), AT_ONCE).details('album-1');
     if (details.kind !== 'album' || !('tracks' in details)) throw new Error('expected album details');
     expect(details.tracks.map((track) => track.musicContext)).toEqual([
       { album: { id: 'album-1', title: 'Album', year: 1999 }, artist: { id: 'artist-1', title: 'Artist' }, artwork: undefined },
@@ -700,7 +704,7 @@ describe('tracks name their album and artist', () => {
         return super.list(kind, parent);
       }
     }
-    const [track] = await new MachaMediaApi(new Listing()).tracks();
+    const [track] = await new MachaMediaApi(new Listing(), AT_ONCE).tracks();
     expect(track.musicContext?.album.title).toBe('Album');
     expect(track.musicContext?.artist?.title).toBe('Artist');
   });
@@ -758,7 +762,7 @@ describe('choosing the artwork host by what it costs this viewer', () => {
   const leadHost = (sources: { url: string }[]) => sources[0]?.url.split('/api/')[0];
 
   it('leads with the materially nearer node, over the one that signed the URL', () => {
-    const api = new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), new ArtworkHostPreference(storage()));
+    const api = new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), AT_ONCE, new ArtworkHostPreference(storage()));
     const sources = api.artworkUrls(signedBy(FAR));
     expect(leadHost(sources)).toBe(NEAR);
     // Still the header-free capability first, now on the near node.
@@ -768,33 +772,33 @@ describe('choosing the artwork host by what it costs this viewer', () => {
   it('moves off a stored preference once, when another node is materially nearer', () => {
     const preference = new ArtworkHostPreference(storage());
     preference.noteLoaded(`${FAR}/api/v1/catalogue/artwork/sha-0`);
-    const api = new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), preference);
+    const api = new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), AT_ONCE, preference);
     expect(leadHost(api.artworkUrls(signedBy(FAR)))).toBe(NEAR);
   });
 
   it('does not move for a small difference, so two nearby nodes never trade places', () => {
     const preference = new ArtworkHostPreference(storage());
     preference.noteLoaded(`${FAR}/api/v1/catalogue/artwork/sha-0`);
-    const api = new MachaMediaApi(catalogue({ [FAR]: 40, [NEAR]: 3 }), preference);
+    const api = new MachaMediaApi(catalogue({ [FAR]: 40, [NEAR]: 3 }), AT_ONCE, preference);
     expect(leadHost(api.artworkUrls(signedBy(FAR)))).toBe(FAR);
   });
 
   it('decides nothing without evidence, and decides once it has some', () => {
     const preference = new ArtworkHostPreference(storage());
-    expect(leadHost(new MachaMediaApi(catalogue({ [FAR]: undefined, [NEAR]: undefined }), preference).artworkUrls(signedBy(FAR)))).toBe(FAR);
-    expect(leadHost(new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), preference).artworkUrls(signedBy(FAR)))).toBe(NEAR);
+    expect(leadHost(new MachaMediaApi(catalogue({ [FAR]: undefined, [NEAR]: undefined }), AT_ONCE, preference).artworkUrls(signedBy(FAR)))).toBe(FAR);
+    expect(leadHost(new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), AT_ONCE, preference).artworkUrls(signedBy(FAR)))).toBe(NEAR);
   });
 
   it('decides once per run: later readings do not move it again', () => {
     const preference = new ArtworkHostPreference(storage());
-    new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), preference).artworkUrls(signedBy(FAR));
+    new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), AT_ONCE, preference).artworkUrls(signedBy(FAR));
     // The link has changed since, but a second switch would re-download every poster again.
-    expect(leadHost(new MachaMediaApi(catalogue({ [FAR]: 3, [NEAR]: 90 }), preference).artworkUrls(signedBy(FAR)))).toBe(NEAR);
+    expect(leadHost(new MachaMediaApi(catalogue({ [FAR]: 3, [NEAR]: 90 }), AT_ONCE, preference).artworkUrls(signedBy(FAR)))).toBe(NEAR);
   });
 
   it('is not undone by a poster from the old host finishing late', () => {
     const preference = new ArtworkHostPreference(storage());
-    const api = new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), preference);
+    const api = new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), AT_ONCE, preference);
     api.artworkUrls(signedBy(FAR));
     api.noteArtworkLoaded(`${FAR}/api/v1/catalogue/artwork/sha-1${SIGNED_QUERY}`);
     expect(leadHost(api.artworkUrls(signedBy(FAR)))).toBe(NEAR);
@@ -802,7 +806,7 @@ describe('choosing the artwork host by what it costs this viewer', () => {
 
   it('never leads with a chosen host while it is in cooldown, and leads with it again once it recovers', () => {
     const preference = new ArtworkHostPreference(storage());
-    new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), preference).artworkUrls(signedBy(FAR));
+    new MachaMediaApi(catalogue({ [FAR]: 90, [NEAR]: 3 }), AT_ONCE, preference).artworkUrls(signedBy(FAR));
 
     const withNear = (ready: boolean): CatalogueApi => ({
       ...catalogue({}),
@@ -811,9 +815,9 @@ describe('choosing the artwork host by what it costs this viewer', () => {
         { url: `${NEAR}/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true, ready },
       ],
     });
-    expect(leadHost(new MachaMediaApi(withNear(false), preference).artworkUrls(signedBy(FAR)))).toBe(FAR);
+    expect(leadHost(new MachaMediaApi(withNear(false), AT_ONCE, preference).artworkUrls(signedBy(FAR)))).toBe(FAR);
     // Kept, not forgotten: its cache is warm the moment it is back.
-    expect(leadHost(new MachaMediaApi(withNear(true), preference).artworkUrls(signedBy(FAR)))).toBe(NEAR);
+    expect(leadHost(new MachaMediaApi(withNear(true), AT_ONCE, preference).artworkUrls(signedBy(FAR)))).toBe(NEAR);
   });
 
   it('moves a stored preference off a host that is down at the next run', () => {
@@ -827,7 +831,7 @@ describe('choosing the artwork host by what it costs this viewer', () => {
         { url: `${FAR}/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true, ready: true, latencyMs: 90 },
         { url: `${NEAR}/api/v1/catalogue/artwork/${id}`, requiresAuthorization: true, ready: false },
       ],
-    }, restarted);
+    }, AT_ONCE, restarted);
     expect(leadHost(api.artworkUrls(signedBy(NEAR)))).toBe(FAR);
     expect(restarted.get()).toBe(FAR);
   });
@@ -835,7 +839,7 @@ describe('choosing the artwork host by what it costs this viewer', () => {
   it('keeps following success when it chose not to switch', () => {
     // Nothing deliberate to protect, so the old behaviour stands.
     const preference = new ArtworkHostPreference(storage());
-    const api = new MachaMediaApi(catalogue({ [FAR]: 10, [NEAR]: 8 }), preference);
+    const api = new MachaMediaApi(catalogue({ [FAR]: 10, [NEAR]: 8 }), AT_ONCE, preference);
     api.artworkUrls(signedBy(FAR));
     api.noteArtworkLoaded(`${NEAR}/api/v1/catalogue/artwork/sha-1`);
     expect(leadHost(api.artworkUrls(signedBy(FAR)))).toBe(NEAR);
@@ -864,29 +868,29 @@ describe('an album names its artist', () => {
   }
 
   it('in the album list and on Home, leaving an album with no artist as it was', async () => {
-    const api = new MachaMediaApi(new Library());
+    const api = new MachaMediaApi(new Library(), AT_ONCE);
     expect((await api.albums()).map((album) => album.musicContext?.artist?.title)).toEqual(['Artist', undefined]);
     expect((await api.home()).albums.map((album) => album.musicContext?.artist?.title)).toEqual(['Artist', undefined]);
   });
 
   it('keeps the year on the item for a card that wants both lines', async () => {
-    const [album] = await new MachaMediaApi(new Library()).albums();
+    const [album] = await new MachaMediaApi(new Library(), AT_ONCE).albums();
     expect(album.year).toBe(1999);
   });
 
   it('still lists the albums when the artists will not load', async () => {
-    const albums = await new MachaMediaApi(new Library(true)).albums();
+    const albums = await new MachaMediaApi(new Library(true), AT_ONCE).albums();
     expect(albums.map((album) => [album.id, album.musicContext])).toEqual([['album-1', undefined], ['orphan', undefined]]);
   });
 
   it('on the album page and in search', async () => {
-    const api = new MachaMediaApi(new Library());
+    const api = new MachaMediaApi(new Library(), AT_ONCE);
     expect((await api.details('album-1')).musicContext?.artist?.title).toBe('Artist');
     expect((await api.search('album'))[0]?.musicContext?.artist?.title).toBe('Artist');
   });
 
   it("and on the artist's own page; whether to show it there is the client's call", async () => {
-    const details = await new MachaMediaApi(new Library()).details('artist-1');
+    const details = await new MachaMediaApi(new Library(), AT_ONCE).details('artist-1');
     if (details.kind !== 'artist' || !('albums' in details)) throw new Error('expected artist details');
     expect(details.albums[0]?.musicContext?.artist?.title).toBe('Artist');
   });
@@ -907,7 +911,7 @@ describe('availability on the media model (server 0.83.0)', () => {
   }
 
   it("carries an item's code and a set's member counts, as data", async () => {
-    const api = new MachaMediaApi(new AvailabilityCatalogue());
+    const api = new MachaMediaApi(new AvailabilityCatalogue(), AT_ONCE);
     const movie = await api.details('movie-partial');
     expect(movie.availability).toBe('partial');
     expect(movie).not.toHaveProperty('availabilityMembers');
@@ -918,7 +922,7 @@ describe('availability on the media model (server 0.83.0)', () => {
   });
 
   it('leaves both out for an item from an older server', async () => {
-    const movie = await new MachaMediaApi(new AvailabilityCatalogue()).details('movie-with-capability-url');
+    const movie = await new MachaMediaApi(new AvailabilityCatalogue(), AT_ONCE).details('movie-with-capability-url');
     expect(movie).not.toHaveProperty('availability');
     expect(movie).not.toHaveProperty('availabilityMembers');
   });
@@ -957,7 +961,7 @@ describe('books (server 0.92.0)', () => {
   }
 
   it('lists books naming their authors and series, with the book\'s own facts', async () => {
-    const books = await new MachaMediaApi(new Library()).books();
+    const books = await new MachaMediaApi(new Library(), AT_ONCE).books();
     expect(books.find((item) => item.id === MORT.id)?.bookContext).toEqual({
       authors: [{ id: PRATCHETT.id, title: 'Terry Pratchett' }],
       series: [{ id: DISCWORLD.id, title: 'Discworld', index: 4 }],
@@ -972,20 +976,20 @@ describe('books (server 0.92.0)', () => {
         return kind === 'author' ? Promise.reject(new Error('down')) : super.list(kind, parent, signal, filter);
       }
     }
-    const books = await new MachaMediaApi(new NoAuthors()).books();
+    const books = await new MachaMediaApi(new NoAuthors(), AT_ONCE).books();
     expect(books.find((item) => item.id === MORT.id)?.bookContext?.authors).toEqual([{ id: PRATCHETT.id }]);
   });
 
   it('orders a series by place, a novella between its neighbours and the unnumbered last', async () => {
     const catalogue = new Library();
-    const details = await new MachaMediaApi(catalogue).details(DISCWORLD.id) as BookSeriesDetails;
+    const details = await new MachaMediaApi(catalogue, AT_ONCE).details(DISCWORLD.id) as BookSeriesDetails;
     expect(details.kind).toBe('series');
     expect(details.books.map((item) => item.title)).toEqual(['The Colour of Magic', 'Mort', 'Troll Bridge', 'A Companion']);
     expect(catalogue.filters).toContainEqual({ kind: 'book', series: DISCWORLD.id });
   });
 
   it('lists an author\'s books oldest first', async () => {
-    const details = await new MachaMediaApi(new Library()).details(PRATCHETT.id) as AuthorDetails;
+    const details = await new MachaMediaApi(new Library(), AT_ONCE).details(PRATCHETT.id) as AuthorDetails;
     expect(details.kind).toBe('author');
     expect(details.books.map((item) => item.title)).toEqual(['The Colour of Magic', 'Mort', 'Good Omens', 'Troll Bridge', 'A Companion']);
   });
@@ -997,7 +1001,7 @@ describe('books (server 0.92.0)', () => {
       override list(kind?: CatalogueKind): Promise<CatalogueItem[]> { return Promise.resolve(kind === 'book' ? [first, second] : []); }
     }
     const order = async (id: string, articles?: string[]) => {
-      const details = await new MachaMediaApi(new Tied(), undefined, () => articles).details(id) as AuthorDetails | BookSeriesDetails;
+      const details = await new MachaMediaApi(new Tied(), AT_ONCE, undefined, () => articles).details(id) as AuthorDetails | BookSeriesDetails;
       return details.books.map((item) => item.title);
     };
     for (const id of [DISCWORLD.id, PRATCHETT.id]) {
@@ -1007,7 +1011,7 @@ describe('books (server 0.92.0)', () => {
   });
 
   it('gives a book\'s page and a book hit in search their context', async () => {
-    const api = new MachaMediaApi(new Library());
+    const api = new MachaMediaApi(new Library(), AT_ONCE);
     expect((await api.details(MORT.id)).bookContext?.series).toEqual([{ id: DISCWORLD.id, title: 'Discworld', index: 4 }]);
     const hits = await api.search('good omens', undefined, { categories: ['books'] });
     expect(hits.map((hit) => hit.id)).toEqual([OMENS.id, PRATCHETT.id]);
@@ -1016,6 +1020,55 @@ describe('books (server 0.92.0)', () => {
   });
 
   it('leaves books out of a search not asked for them', async () => {
-    expect(await new MachaMediaApi(new Library()).search('good omens')).toEqual([]);
+    expect(await new MachaMediaApi(new Library(), AT_ONCE).search('good omens')).toEqual([]);
+  });
+});
+
+describe('a whole list, on a thread that draws', () => {
+  const COUNT = 400;
+  const PARENTS: Partial<Record<CatalogueKind, CatalogueKind>> = { album: 'artist', track: 'album' };
+
+  /** `COUNT` of any kind; `album` and `artist` parents each have two children. */
+  class LargeCatalogue extends FakeCatalogue {
+    override list(kind?: CatalogueKind): Promise<CatalogueItem[]> {
+      const parent = PARENTS[kind!];
+      return Promise.resolve(Array.from({ length: COUNT }, (_, index) => catalogueItem(`${kind}-${index}`, kind!, {
+        parent_id: parent ? `${parent}-${index >> 1}` : null,
+        artwork: [{ role: 'cover', id: `art-${kind}-${index}`, mime_type: 'image/jpeg' }],
+      })));
+    }
+  }
+
+  function timed() {
+    const work = { now: 0, pauses: 0, onPause: () => {} };
+    // A look at the clock stands for the few items handled before it.
+    const slices = new TimeSlices(() => { work.now += 1; return work.now; }, async () => { work.pauses += 1; work.onPause(); }, 4);
+    return { work, api: new MachaMediaApi(new LargeCatalogue(), slices) };
+  }
+
+  it.each(['movies', 'shows', 'artists', 'albums', 'tracks', 'books', 'authors', 'bookSeries'] as const)('is mapped in slices: %s', async (list) => {
+    const { work, api } = timed();
+    const listed = await api[list]();
+    expect(listed.map((entry) => entry.id.split('-')[1])).toEqual(Array.from({ length: COUNT }, (_, index) => String(index)));
+    expect(work.pauses).toBeGreaterThan(5);
+  });
+
+  it('stops when the screen that asked is left', async () => {
+    const { work, api } = timed();
+    const left = new AbortController();
+    work.onPause = () => left.abort(new Error('left'));
+    await expect(api.tracks(left.signal)).rejects.toThrow('left');
+    expect(work.pauses).toBe(1);
+  });
+
+  it('works out an album once for all its tracks', async () => {
+    const tracks = await timed().api.tracks();
+    expect(tracks[0]!.musicContext).toEqual({
+      album: { id: 'album-0', title: 'album-0', year: undefined },
+      artist: { id: 'artist-0', title: 'artist-0' },
+      artwork: { id: 'art-album-0', mimeType: 'image/jpeg' },
+    });
+    expect(tracks[1]!.musicContext).toBe(tracks[0]!.musicContext);
+    expect(tracks[2]!.musicContext?.album.id).toBe('album-1');
   });
 });

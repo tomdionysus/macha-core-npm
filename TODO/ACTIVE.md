@@ -18,15 +18,10 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 | artists | 155 | 85,188 | 659 ms | 12 ms | 5 ms |
 | tracks | 3490 | 4,087,969 | 3398 ms | 68 ms | 100 ms |
 
-In Node without its JIT, on made-up entries (scratch `whole.mjs`; least of 22 rounds, the Mac was very busy), tracks: parse 30 ms, artwork copy 6, joins and summaries 114, sort 43. So the joins come first, not the parse. To build, tests first; **nothing of it is written yet**:
-1. `TimeSlices.map(items, make, signal?)`: a public sliced map, asking `due()` every few items.
-2. `MachaMediaApi` gets a `TimeSlices` as a fourth constructor argument and maps `movies`, `shows`, `artists`, `albums`, `tracks`, `books`, `authors` and `bookSeries` with it. The phone builds its own (`src/api/media.ts:39`); decide whether the argument is required.
-3. `tracks()`: one `musicContext` per album, shared by its tracks, as the album page does. Today each track builds its album's again.
-4. A sliced, cancellable `orderMedia` beside the plain one, from one set of rules. No client calls `MediaSort.order` itself (all four checked).
-5. `createMachaServices`: one `TimeSlices` for the shards and the media API, and on `MachaServices` for a client's own sorts.
-6. Then ask the phone to time it. Read whole lists in pages by id (`limit`, `cursor`) only if the parse is then the longest task: each page is one more round trip, and loads already take 0.3 to 3.4 s.
-
-The phone waits to be told which of its two asks core takes: the sliced sort, and slicing the joins; paging later, if the numbers ask for it.
+Built 2026-12-23, not released (`COMPLETED.md`): every whole list is mapped in slices, a track's album is worked out once, and `orderMediaInSlices` sorts in slices. **Not timed on a device yet, and `dist` does not have it.** Next:
+1. Core: rebuild `dist` when the phone says it is ready. `MachaMediaApi` takes its `TimeSlices` second, so the phone breaks at run time until `src/api/media.ts:39` passes it. Tell Tizen TV too.
+2. Phone: pass its `TimeSlices`, sort outside render, and send the same table again.
+3. Core: read whole lists in pages by id (`limit`, `cursor`) only if the parse is then the longest task: each page is one more round trip, and loads already take 0.3 to 3.4 s. The parse and the artwork copy after it are still one task. Why albums took 72 ms against 15 for movies is not explained.
 
 **Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
 1. Phone: nothing for core. Its root pauses with `requestIdleCallback` (`4c02b75`) and its Films grid is windowed (`14cecaf`), both on its `develop`; `4c02b75` was not pushed when it told us. It is tracing two start-up tasks of about 260 ms of its own.
@@ -34,7 +29,7 @@ The phone waits to be told which of its two asks core takes: the sliced sort, an
 3. Core: tell web, Android TV and Tizen the articles change (below) as each session starts; the coordinator will point them here. Tell Android TV too to pause with `requestIdleCallback` (`yieldToHost`, or its own `TimeSlices`).
 4. Core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is at `0432968` and current; it added `catalogueSortFor`, which Tizen TV has been told of. The phone said `dist` is free; ask again before a rebuild.
+`dist` is at `0432968`, behind the sliced whole lists; it added `catalogueSortFor`, which Tizen TV has been told of. The phone said `dist` is free; ask again before a rebuild.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
@@ -43,6 +38,9 @@ No list cache: the windowed list replaces it. The phone falls back to whole list
 **Earlier**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`.
 
 Decisions, with reasons:
+- `MachaMediaApi` requires its `TimeSlices`, second, with no default: a default would be a second budget nobody sees, and a client that forgot it would freeze quietly.
+- `MediaSort` holds a comparison, not an `order` function, so the plain and the sliced sort follow the same rules. Hard cut: no client called `order`.
+- A title's sort key is worked out when a comparison first needs it, so `recent` never pays for one and `year` only on ties.
 - A list with no filter text is a `WindowedList`, never `find(kind, '')`: the server has it sorted already, and sorting 50,000 titles on a phone takes seconds however it is sliced.
 - Work done side by side shares one pause and one budget. With a budget each, four shard readers held the thread four times as long.
 - The slice stays at 4 ms. Raising it would hide slow work behind longer tasks, against Tom's ruling; make the work cheaper first.

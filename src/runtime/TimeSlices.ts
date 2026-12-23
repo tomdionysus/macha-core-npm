@@ -2,7 +2,7 @@ import { endIfAborted } from '../errors.js';
 
 /** Short enough to leave most of a 60 Hz frame to the view. */
 const DEFAULT_BUDGET_MS = 4;
-/** Sorted, or merged, without looking at the clock. A comparison can be a slow native call. */
+/** Mapped, sorted or merged without looking at the clock. A comparison can be a slow native call. */
 const RUN = 8;
 
 /**
@@ -42,6 +42,17 @@ export class TimeSlices {
       this.since = this.now();
       this.pausing = undefined;
     }
+  }
+
+  /** `items.map(make)`. */
+  async map<T, U>(items: readonly T[], make: (item: T) => U, signal?: AbortSignal): Promise<U[]> {
+    endIfAborted(signal);
+    const made: U[] = [];
+    for (const item of items) {
+      made.push(make(item));
+      if (made.length % RUN === 0 && this.due()) await this.pause(signal);
+    }
+    return made;
   }
 
   /** A sorted copy. Ties keep their order. */
