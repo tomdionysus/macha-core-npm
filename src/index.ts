@@ -117,10 +117,14 @@ export * from './playback/PlaybackRuntime.js';
 export * from './playback/PlaybackStatus.js';
 export * from './playback/streamProtocol.js';
 
+// -------------------------------------------------------------- downloads
+export * from './downloads/DownloadQueue.js';
+
 // ------------------------------------------------------------------ state
 export * from './state/artworkHost.js';
 export * from './state/continueWatching.js';
 export * from './state/continueWatchingMigration.js';
+export * from './state/downloads.js';
 export * from './state/musicLibrary.js';
 export * from './state/musicPlaylist.js';
 export * from './state/playlist.js';

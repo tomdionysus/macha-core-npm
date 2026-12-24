@@ -109,6 +109,6 @@ describe('reading core keys without parsing them', () => {
   it('recognises every key under macha.core. as core\'s, and no client\'s own', () => {
     expect(isMachaStorageKey('macha.core.anything.new')).toBe(true);
     expect(isMachaStorageKey('macha.clientId.v1')).toBe(false);
-    expect(isMachaStorageKey('macha.downloads.v1.abc')).toBe(false);
+    expect(isMachaStorageKey('macha.progress.v1:abc')).toBe(false);
   });
 });

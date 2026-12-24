@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EndpointBandwidth } from '../cluster/EndpointBandwidth.js';
 import { ContinueWatchingStore } from '../state/continueWatching.js';
+import { DownloadStore } from '../state/downloads.js';
 import { MusicLibraryStore } from '../state/musicLibrary.js';
 import { MusicPlaylistStore } from '../state/musicPlaylist.js';
 import { PlaybackQueueStore } from '../state/playbackQueue.js';
@@ -78,6 +79,10 @@ function driveEveryPersistingComponent(storage: StorageLike, clientId: string): 
   musicLibrary.toggleFavourite('track-1');
   musicLibrary.recordPlay({ id: 'track-1', kind: 'track' });
   musicLibrary.clearAll();
+
+  const downloads = new DownloadStore(clientId, storage, () => 1);
+  downloads.add({ mediaId: 'macha:film', media: { id: 'film', kind: 'movie', title: 'Film', mediaIds: ['macha:film'] } });
+  downloads.clearAll();
 
   const reading = new ReadingPositionStore(clientId, 'viewer', storage);
   reading.list();
@@ -191,7 +196,6 @@ describe("the boundary between core's keys and a host's own", () => {
     'macha.clientId.v1',
     'macha.endpoints.v1',
     'macha.discoveredEndpoints.v1',
-    'macha.downloads.v1.client-42',
     'macha.progress.v1:client-42',
   ])('does not claim %s, which a client owns and core does not', (key) => {
     expect(isMachaStorageKey(key)).toBe(false);

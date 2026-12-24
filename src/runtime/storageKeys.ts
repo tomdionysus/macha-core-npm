@@ -138,6 +138,8 @@ const MACHA_LEGACY_CLIENT_KEY_PREFIXES = [
   'macha.musicPlaylist.v1.',
   /** The phone client's own until 2026-12-24, when `MusicLibraryStore` took it over. */
   'macha.musicLibrary.v1.',
+  /** The phone client's own until 2026-12-24, when `DownloadStore` took it over. */
+  'macha.downloads.v1.',
   'macha-client-bandwidth:',
   /** Continue Watching's pre-`0.10.0` key, adopted the same way. */
   'macha-client-progress:',
@@ -173,8 +175,7 @@ export const MACHA_STORAGE_PROBE_KEY = 'macha-storage-probe';
  * client checked what that would cost by making the change rather than
  * reasoning about it: its `owned()` set is strictly larger, and this function
  * returns false for every one of `macha.clientId.v1`, `macha.endpoints.v1`,
- * `macha.discoveredEndpoints.v1`, `macha.downloads.v1.` and
- * `macha.progress.v1:`, none of which are core's.
+ * `macha.discoveredEndpoints.v1` and `macha.progress.v1:`, none of which are core's.
  *
  * The worst of those is `macha.clientId.v1`, because it is the namespace the
  * per-client stores are keyed under: drop it and the client id is fresh on

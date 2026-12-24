@@ -8,6 +8,20 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Downloads in core (2026-12-24)
+
+The phone's download list and queue, reworked (Tom: "Downloads only"). Shape agreed with the phone. `DownloadStore(clientId, storage, now)` holds the records; `DownloadQueue` fetches, over the host's `DownloadFiles` (fetch, list, remove), the facts, the session calls and a clock, all handed in.
+
+- One row per record and an index. The phone's single `macha.downloads.v1.<clientId>` is moved in on first read, and the key registry now claims that prefix.
+- A file no record names is deleted once per queue, before the first download. If any record, index or old row cannot be read, or the host cannot name its other files, nothing is deleted.
+- Mended against the phone's own: the file fetched is recorded (`fileId`), apart from the key; an unreachable cluster, a 429 or no session holds the queue instead of failing every item; every path that does not finish removes its partial; the queue keeps the order asked for; `fetch` must reject a response that is not a success, which the phone's media transfer does not check.
+- A broken transfer does not say whether the connection went, so the queue asks the cluster for the facts again: no answer holds, an answer fails the title as `transfer`.
+- Failures are a kind (`not-playable`, `session` with the server's code, `transfer`, `unknown`), never words.
+- `AbortSignal.throwIfAborted` is not used: the no-DOM type check has no such method, so a host may not.
+- `ParsedRow` moved out of `musicLibrary.ts` to be shared.
+
+34 new tests, written first and seen to fail for want of the modules; then 21 rules broken one at a time. Three survived at first: one guard was redundant and went, two tests were tightened. Gate: 1773 tests in 95 files, type check, no-DOM check and build. Fakes only; no real transfer.
+
 ## Artwork residues: nothing for core (checked 2026-12-24, nothing changed)
 
 - **A ref with no `url`, and an expired signed link.** Both leave only sources that need the session's token. Read in all four clients: the phone and Android TV send the header, and the web and Tizen TV fetch the bytes through `MediaApi.artwork`. So a saved playlist's old link still ends in a picture while a node answers. Read, not run, except that Tizen TV records the expired case as measured on its set.

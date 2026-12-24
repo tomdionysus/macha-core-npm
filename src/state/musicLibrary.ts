@@ -1,5 +1,6 @@
 import type { MediaSummary } from '../types.js';
 import { machaAccountKey } from '../runtime/storageKeys.js';
+import { ParsedRow, parsedObject } from './parsedRow.js';
 import { savedRow } from './savedTitle.js';
 import type { StorageLike } from './storage.js';
 
@@ -48,16 +49,6 @@ function phoneKey(clientId: string): string {
   return `macha.musicLibrary.v1.${clientId}`;
 }
 
-function parsedObject(raw: string | null): Record<string, unknown> | undefined {
-  if (raw === null) return undefined;
-  try {
-    const value: unknown = JSON.parse(raw);
-    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function favouritesIn(raw: string | null): readonly string[] {
   const favourites = parsedObject(raw)?.favourites;
   return Array.isArray(favourites) ? favourites.filter((id): id is string => typeof id === 'string') : [];
@@ -89,19 +80,6 @@ function keptPlays(plays: Plays): Plays {
   const ranked = [...plays].sort(byCount);
   const recent = ranked.slice(MUSIC_MOST_PLAYED_KEPT).sort(byRecency).slice(0, MUSIC_RECENT_PLAYS_KEPT);
   return new Map([...ranked.slice(0, MUSIC_MOST_PLAYED_KEPT), ...recent]);
-}
-
-/** A row's parsed value, parsed again only when the stored text is different. */
-class ParsedRow<T> {
-  private last?: { raw: string | null; value: T };
-
-  constructor(private readonly storage: StorageLike, readonly key: string, private readonly parse: (raw: string | null) => T) {}
-
-  read(): T {
-    const raw = this.storage.getItem(this.key);
-    if (this.last?.raw !== raw || !this.last) this.last = { raw, value: this.parse(raw) };
-    return this.last.value;
-  }
 }
 
 /**

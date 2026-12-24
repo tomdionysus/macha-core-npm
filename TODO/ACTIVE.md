@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). In hand: (a) **downloads in core** (below): the phone answered on 2026-12-24 and the shape is agreed, so nothing is waited on. Nothing is written yet. Next: `src/state/downloads.ts` (records) and its tests, each seen red first, then `src/downloads/DownloadQueue.ts` and its tests, then the exports, the storage key and `README.md`, then a `dist` and word to the phone. (b) After it, the low register (below): one real fault found by reading, `reconcileQualityCaps`.
+3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too. In hand: the low register (below), starting with the one real fault found by reading, `reconcileQualityCaps`. The phone changes over to `DownloadStore` and `DownloadQueue` (phone; told when `dist` was rebuilt).
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -32,13 +32,17 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from `c1d820c` (2026-12-24, `dist:hash` `ba839732f590`), with the `refused` kind, the start-cost estimate, the player contract and the music library. No device has a build with these.
+`dist` is built from the downloads commit (2026-12-24, `dist:hash` `73f0954d4e5a`), with the `refused` kind, the start-cost estimate, the player contract, the music library and downloads. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 Decisions, with reasons:
+- Core takes the download list and queue, not the web's read-ahead (Tom, 2026-12-24: "Downloads only"): whole files on disk with a saved list, and 96 MB in memory in a worker that does not load core, share almost no logic.
+- Downloads are per device, not per account, as the files are (mine; the phone had it so).
+- Bytes so far are not saved, only kept live: an interrupted download starts again from nothing, so a saved count would describe a file that is gone.
+- A 429 or a missing session holds the queue as an unreachable cluster does, with the reason in the snapshot. Otherwise one full node fails every queued title in turn.
 - A start's cost is the time its create took, and only creates count: a replacement is always a create, planning included, and a PATCH may start nothing. A create stating no production is not a sample. The media is never asked (Tom, 2026-09-23).
 - With no recent sample the last old one is used. A session is reaped only after an idle window as long as the 30 minute evidence limit, so its replacement would otherwise never have one.
 - `playerFor`, not `createPlayer` called more often: web and Android TV make a new engine on each call, so the old name would have leaked one per title without a word. The rename fails their build instead. The platform makes the players, so it destroys them (the IoC rule on lifecycles).
@@ -208,19 +212,7 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **Whether to remember that a node substituted a transcode for a remux.** Core reports it (`modeHonoured`, since 0.18.0) and asks for the remux again at each recovery. Remembering would pin one node's view of one title, so it is not built without deciding that. *(archive)*
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **The phone changes over to core's `MusicLibraryStore` and `MusicPlayCounter`** (built 2026-12-24, see COMPLETED, and in `dist`; phone). It must go on loading `macha.musicLibrary.v1.` at startup until each device has run it once.
-- **Downloads in core** (Tom, asked here, 2026-12-24: "Downloads only"). This replaces the shared offline and cache policy he approved on 2026-09-13. Reason: read side by side, the phone's downloads (whole files on disk, a saved list, a queue) and the web's read-ahead (96 MB in memory, in a worker that does not load core) share almost no logic. The read-ahead stays in the web client. Shape agreed with the phone, nothing built:
-  - Core holds the records and the queue: one at a time, enqueue, cancel, retry, remove, resume after a restart, sweep of files no record names, and the throughput sample. The host hands in the transfer and file operations, the session calls, storage and clocks. Failures are given as a kind, never as words.
-  - Rules: one at a time (each holds a node's session), the original bytes, the 10 s gap that voids a throughput sample. Tunings, per host: how often progress is notified and saved.
-  - One row per record and an index, not one row for all: the phone's single row has no size guard, and past about 2 MB Android cannot read it back.
-  - Faults read in the phone's code, not run, to fix and not copy: a record is keyed by the title's first file though the bytes may be another of its files; with no node reachable each queued item fails in turn, so the whole queue ends failed; `cancel` leaves a partial file on some paths until the next start.
-  - The phone's old row (`macha.downloads.v1.<clientId>`: `{version: 1, records: {<mediaId>: record}}`, each with the whole `MediaSummary`) must be adopted, never dropped: the sweep deletes files no record names, so a lost record is a lost download. An unreadable row must stop the sweep, not read as empty. Per device, not per account, as the files are.
-  - The phone's answers (2026-12-24, its reading of its own code; nothing run on a device):
-    - It calls `resume()` when the session first becomes ready, when a node comes back, and when the app becomes active. Items stay queued on a connection failure.
-    - On Android a killed app's transfer is dead, with nothing to re-attach to, so an interrupted item starts again. An optional `fromBytes` on the transfer was offered; left out, as nothing would use it.
-    - It passes the sweep the file names held under older client ids, or undefined when its storage was not fully read, which means do not sweep.
-    - Record the file actually fetched as its own field, and keep finding a copy by the title's id as well as by file id.
-    - Its screens need: stored bytes, live bytes per item (every 400 ms), the complete ones, and the copy for a title. The rewrite of a title's artwork to local paths stays the phone's.
-  - What the phone does today that core must keep: it asks for the facts first and refuses a file this device cannot play direct; a chosen file is fetched as chosen, else the one `chooseAmongFiles` picks; the session is always stopped after; the cover is fetched after the media and its failure does not fail the download; the queue waits for the sweep.
+- **The phone changes over to core's `DownloadStore` and `DownloadQueue`** (built 2026-12-24, see COMPLETED, and in `dist`; phone). Fakes only: no real transfer has run through it. It must go on loading `macha.downloads.v1.` at startup until each device has run it once.
 - **The low-priority register**, being checked against the code (from 2026-12-24; its own text and line numbers are of September). *(archive: "Low: the register", "Coverage")*
   - Settled, nothing to do: a catalogue that is not ready no longer cools the node (`catalogue_unavailable` is uncharged, `83c53e9`); the health probe does not rely on `no-store` (its URL is unique); `dolby_vision_profile: 0` never arrives, as the server sends the field only when it is not zero (`playback.cpp:645`, and its `streaming.md`). The 8 s transcode standby window is deliberate, with its reason at the constant, so the web's note that core "has to widen" it is out of date.
   - Still there: `ARTWORK_ENDPOINT_TIMEOUT_MS` equals the inner request timeout; `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.
