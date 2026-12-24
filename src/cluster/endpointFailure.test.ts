@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MachaPlaybackError } from '../playback/MachaPlaybackResolver.js';
 import { MachaApiError } from '../api/MachaCatalogueApi.js';
+import { MachaConnectionError } from '../api/serverConnection.js';
 import { endpointFailure, failureBlamesEndpoint, playbackFailureDetail, isAccountSessionLimit, isAccountTranscodeLimit, isPerTitleFailure, isRemuxUnavailable, MachaClusterRouteError, playbackFailureCode, playbackFailureStatus, retryableEndpointFailure, unreachableEndpointFailure } from './endpointFailure.js';
 
 describe('per-title failure classification', () => {
@@ -291,6 +292,24 @@ describe('unreachableEndpointFailure on the error a routed call throws', () => {
     // (the phone client, 2026-09-24: both offline fallbacks dead in the app).
     expect(unreachableEndpointFailure(new MachaClusterRouteError(['a', 'b'], true))).toBe(true);
     expect(unreachableEndpointFailure(new MachaClusterRouteError(['a', 'b'], false))).toBe(false);
+  });
+
+  it('does not call a node that refused unreachable', () => {
+    // A write is terminal on one node, so its refusal comes out wrapped. Filed
+    // as `transport`, a 403 read to the phone and the web as a lost connection.
+    for (const status of [400, 401, 403, 409, 422]) {
+      const refused = endpointFailure('a', 'http://a', new MachaApiError('refused', status));
+      expect(refused.kind, String(status)).toBe('refused');
+      expect(unreachableEndpointFailure(refused), String(status)).toBe(false);
+    }
+  });
+
+  it('still calls a node that never answered unreachable', () => {
+    for (const silent of [new MachaConnectionError(), new TypeError('fetch failed')]) {
+      const failed = endpointFailure('a', 'http://a', silent);
+      expect(failed.kind).toBe('transport');
+      expect(unreachableEndpointFailure(failed)).toBe(true);
+    }
   });
 });
 

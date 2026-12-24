@@ -8,6 +8,12 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A refused write is not a lost connection (2026-12-24, on `develop`, not released)
+
+`endpointFailure` filed every status it had no name for (400, 401, 403, 409, 422) as `transport`, and `unreachableEndpointFailure` reads that as "nothing answered". A write is terminal on one node, so its refusal comes out wrapped, and a refused one read as a lost connection. `EndpointFailureKind` now has `refused` for them. The phone had guarded against it in `isUnreachable` and reported it; the web's `viewerErrorText` has no guard, so by reading it shows "server unreachable" there when the server gave no sentence of its own. Both are mended by core alone.
+
+Two tests, the refusal one red first. Gate: 1710 tests in 92 files, typecheck, `lint:platform`. Fakes only; `dist` not yet rebuilt.
+
 ## The documented setup names only options the host has (2026-12-24, `3a974d1`)
 
 The README, `docs/async-storage.md` and `docs/examples/headless.mjs` passed `ephemeralStorage`, which `MachaHost` no longer has, so the README's setup did not compile. They describe `secureStorage` instead. The README's block was typechecked against `src`; the example was loaded, not run against a node.

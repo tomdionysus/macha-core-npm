@@ -1,6 +1,11 @@
 import { MachaConnectionError, MachaRequestTimeoutError, requestNotSent } from '../api/serverConnection.js';
 
-export type EndpointFailureKind = 'transport' | 'unavailable' | 'capacity' | 'session-missing';
+/**
+ * `transport` means nothing answered. `refused` is a node that answered with a
+ * status the other kinds do not name (400, 401, 403, 409, 422): never a
+ * connection problem, whatever a host says about it.
+ */
+export type EndpointFailureKind = 'transport' | 'refused' | 'unavailable' | 'capacity' | 'session-missing';
 
 export class MachaEndpointError extends Error {
   constructor(
@@ -554,7 +559,9 @@ export function endpointFailure(
       ? 'session-missing'
       : status !== undefined && status >= 500 && status <= 599
         ? 'unavailable'
-        : 'transport';
+        : status !== undefined
+          ? 'refused'
+          : 'transport';
   const detail = error instanceof Error ? error.message : String(error);
   return new MachaEndpointError(`Macha endpoint ${endpointId} failed: ${detail}`, endpointId, baseUrl, kind, error);
 }
