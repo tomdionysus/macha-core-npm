@@ -106,8 +106,9 @@ function requestError(media: MediaSummary): Error | undefined {
 /**
  * Application-scoped owner of playback resources.
  *
- * React owns presentation only. PlaybackRuntime owns the Player, the current
- * PlaybackCoordinator, and therefore the one server playback-session lease.
+ * React owns presentation only, and the platform owns its players.
+ * PlaybackRuntime drives the one that plays the current title, and owns the
+ * PlaybackCoordinator and therefore the one server playback-session lease.
  * Resource-changing commands are generation-ordered: an old generation is
  * fully closed before a newer generation may acquire a server session.
  */
@@ -131,7 +132,10 @@ export interface PlaybackRuntimeOptions {
 
 export class PlaybackRuntime {
   private readonly log = createClientLogger('playback.runtime');
-  private readonly player: Player;
+  /** The player of the latest request; none before the first. */
+  private player?: Player;
+  /** The level last asked for, for a player that was not there to hear it. */
+  private volume?: number;
   private resolver: PlaybackResolver;
   private coordinator?: PlaybackCoordinator;
   private unsubscribeCoordinator?: () => void;
@@ -154,7 +158,6 @@ export class PlaybackRuntime {
     private readonly options: PlaybackRuntimeOptions = {},
   ) {
     this.resolver = resolver;
-    this.player = platform.createPlayer();
   }
 
   getSnapshot(): PlaybackRuntimeSnapshot {
@@ -203,7 +206,7 @@ export class PlaybackRuntime {
     if (this.disposed) return;
     if (this.host === host) return;
     this.host = host;
-    this.player.attach(host);
+    if (this.player && !this.player.needsNoSurface) this.player.attach(host);
     for (const wake of this.hostWaiters) wake();
     this.hostWaiters.clear();
   }
@@ -213,13 +216,21 @@ export class PlaybackRuntime {
     this.host = undefined;
     // Presentation lifetime is not playback lifetime. In particular React
     // StrictMode and route/chrome changes may transiently unmount a host.
-    this.player.detachHost?.();
+    this.unbind(this.player);
   }
 
-  /** Begin reusable local work from an advisory immutable profile. */
-  prepare(profile: MediaTechnicalProfile): void {
+  /**
+   * Begin reusable local work from an advisory immutable profile, on the
+   * player that would play this media. It need not be the one playing now.
+   */
+  prepare(media: MediaSummary, profile: MediaTechnicalProfile): void {
     if (this.disposed) return;
-    this.player.prepare?.(profile);
+    try {
+      this.platform.playerFor(media).prepare?.(profile);
+    } catch (error) {
+      // Advisory: the request itself says what is wrong, in view.
+      this.log.warn('player-preparation-failed', { error });
+    }
     // Capability detection is independent of the selected media. Starting it
     // here removes it from the Play critical path; all later generations share
     // this result.
@@ -261,9 +272,22 @@ export class PlaybackRuntime {
       await this.beginCloseCurrent();
       if (!this.isCurrent(generation)) return;
 
+      let player: Player;
+      try {
+        player = this.platform.playerFor(request.media);
+      } catch (error) {
+        this.patchLifecycle({
+          ...this.lifecycle,
+          phase: 'failed',
+          fatalError: error instanceof Error ? error : new Error(String(error)),
+        });
+        return;
+      }
+      this.usePlayer(player);
+
       const coordinator = new PlaybackCoordinator({
         media: request.media,
-        player: this.player,
+        player,
         resolver: this.resolver,
         capabilities: () => this.capabilities(),
         initialPositionMs: Math.max(0, request.startPositionMs),
@@ -281,7 +305,7 @@ export class PlaybackRuntime {
         this.syncLifecycleFromCoordinator(generation, snapshot);
       });
 
-      await this.waitForHost(generation);
+      if (!player.needsNoSurface) await this.waitForHost(generation);
       if (!this.isCurrent(generation) || this.coordinator !== coordinator) {
         await this.closeCoordinator(coordinator);
         return;
@@ -315,7 +339,7 @@ export class PlaybackRuntime {
       await this.beginCloseCurrent(options);
       await this.teardownBarrier;
       if (generation !== this.generation) return;
-      this.player.stop();
+      this.player?.stop();
       this.publishPlayback(undefined);
       this.patchLifecycle({ phase: 'idle', generation, request: undefined, fatalError: undefined });
     });
@@ -420,7 +444,8 @@ export class PlaybackRuntime {
 
   /**
    * Apply a level to the active player. Forwarded verbatim; a player that does
-   * not do app volume simply has none.
+   * not do app volume simply has none. The last level is also given to a player
+   * that takes over later, or a change of engine would change how loud it is.
    *
    * **This applies a volume. It does not persist one, and the two share only a
    * word.** Persisting a viewer's chosen level is a client's own business;
@@ -441,7 +466,8 @@ export class PlaybackRuntime {
    * Core only does the first.
    */
   setVolume(volume: number): void {
-    this.player.setVolume?.(volume);
+    this.volume = volume;
+    this.player?.setVolume?.(volume);
   }
 
   /**
@@ -480,10 +506,30 @@ export class PlaybackRuntime {
     const close = this.beginCloseCurrent(options);
     await close;
     await this.teardownBarrier;
-    this.player.detach();
+    // Stopped and unbound, never destroyed: the platform made it.
+    this.player?.stop();
+    if (this.host !== undefined) this.unbind(this.player);
+    this.player = undefined;
     this.host = undefined;
     this.lifecycleListeners.clear();
     this.playbackListeners.clear();
+  }
+
+  /**
+   * Make this the player in use. The one before it was stopped when its
+   * coordinator closed. The same player again keeps its host and its level.
+   */
+  private usePlayer(player: Player): void {
+    const previous = this.player;
+    if (previous === player) return;
+    if (this.host !== undefined) this.unbind(previous);
+    this.player = player;
+    if (this.host !== undefined && !player.needsNoSurface) player.attach(this.host);
+    if (this.volume !== undefined) player.setVolume?.(this.volume);
+  }
+
+  private unbind(player: Player | undefined): void {
+    if (player && !player.needsNoSurface) player.detachHost?.();
   }
 
   private enqueue(operation: () => Promise<void>): Promise<void> {

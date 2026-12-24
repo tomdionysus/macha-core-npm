@@ -33,9 +33,8 @@ export interface FakePlayerPlayCall {
  * assertion about intentions rather than behaviour.
  *
  * **Keep it one.** A local double is quicker to write than to reconcile, and
- * the three had already drifted in ways no test named: two of them counted
- * `detach()` without destroying anything, and one recorded `play()` as a bare
- * source so its assertions could not see the position or the transition.
+ * the three had already drifted in ways no test named: one recorded `play()` as
+ * a bare source, so its assertions could not see the position or the transition.
  */
 export class FakePlayer implements Player {
   listener?: PlaybackListener;
@@ -44,7 +43,7 @@ export class FakePlayer implements Player {
 
   attachCalls = 0;
   detachHostCalls = 0;
-  detachCalls = 0;
+  volumeCalls: number[] = [];
   stopCalls = 0;
   pauseCalls = 0;
   resumeCalls = 0;
@@ -52,6 +51,8 @@ export class FakePlayer implements Player {
   holdsThroughLead?: boolean;
   /** Set by a test to stand in for a player that cannot ride a hold. */
   needsProducedSource?: boolean;
+  /** Set by a test to stand in for an audio engine. */
+  needsNoSurface?: boolean;
   playCalls: FakePlayerPlayCall[] = [];
   prepareCalls: MediaTechnicalProfile[] = [];
   seekCalls: number[] = [];
@@ -63,14 +64,6 @@ export class FakePlayer implements Player {
 
   attach(): void { this.attachCalls += 1; }
   detachHost(): void { this.detachHostCalls += 1; }
-  /**
-   * Destructive, because the interface says it is: *"Final player destruction.
-   * This is resource-destructive."* A double whose `detach()` only counts lets
-   * a test pass where the real player would have torn the source down, so it
-   * stops as well, which is what the runtime's own local double always did,
-   * and the divergence the merge resolved in favour of the contract.
-   */
-  detach(): void { this.detachCalls += 1; this.stop(); }
   play(source: PlaybackSource, positionMs = 0, startPaused = false, transition?: PlaybackTransition): Promise<boolean> {
     this.playCalls.push({ source, positionMs, startPaused, transition });
     return this.playResult;
@@ -85,7 +78,7 @@ export class FakePlayer implements Player {
       ? [{ startMs: 0, endMs: Number.POSITIVE_INFINITY }]
       : this.localSeekRanges;
   }
-  setVolume(): void {}
+  setVolume(volume: number): void { this.volumeCalls.push(volume); }
   setSubtitle(subtitleUrl?: string): void { this.subtitleCalls.push(subtitleUrl); }
   addDirectSourceAlternative(active: PlaybackSource, alternate: PlaybackSource): boolean {
     this.directAlternatives.push({ active, alternate });

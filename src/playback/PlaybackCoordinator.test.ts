@@ -1687,7 +1687,7 @@ describe('PlaybackCoordinator lease teardown', () => {
     expect(api.stop).toHaveBeenCalledWith('s1', {});
     expect(player.playCalls).toHaveLength(0);
     expect(player.stopCalls).toBe(1);
-    expect(player.detachCalls).toBe(0);
+    expect(player.detachHostCalls).toBe(0);
   });
 
   it('propagates keepalive to the owned lease teardown', async () => {

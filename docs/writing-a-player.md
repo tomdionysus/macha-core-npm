@@ -23,11 +23,23 @@ The entry point depends on no test runner: plain classes, usable from Vitest, Je
 
 ## Contracts the type signature does not show
 
-### `attach` is not `play`, and `detachHost` is not `detach`
+### `attach` is not `play`, and `detachHost` is not `stop`
 
 `attach(host)` binds an existing player to a presentation surface: a DOM element, a native view handle, a component ref. The core never inspects what you pass; it carries it from your UI to your player. `attach` must not start a session.
 
-`detachHost()` unbinds presentation while keeping playback and its resources alive, which is what makes picture-in-picture and a view remount survivable. `detach()` is final destruction. Conflating them means a remount silently kills playback.
+`detachHost()` unbinds presentation while keeping playback and its resources alive, which is what makes picture-in-picture and a view remount survivable. `stop()` ends the source. Conflating them means a remount silently kills playback.
+
+### The platform keeps its players
+
+`Platform.playerFor(media)` answers which of the platform's players plays this media: one for everything, or an audio engine for tracks and a video engine for the rest. `PlaybackRuntime` asks for every request, once the previous title is closed and its player stopped, and also from `prepare(media, profile)`. Return a player you hold rather than making one on each call.
+
+Core never destroys a player. When a different one takes over, core stops the old one and calls its `detachHost()`, then hands the new one the host already attached and the last volume set. `dispose()` stops the player and unbinds its host. Destroying it is for the platform, which made it.
+
+A throw from `playerFor` fails the request, and is its `fatalError`.
+
+### `needsNoSurface`
+
+Core holds a start until a host is attached. A player that presents nothing, such as an audio engine, sets `needsNoSurface: true`: it is started at once and is never handed a host.
 
 ### `play()` resolves when the source is presented, not when buffering completes
 

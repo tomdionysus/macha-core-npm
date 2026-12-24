@@ -10,15 +10,10 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **The lead for a reaped source's replacement now has an estimate behind it** (2026-12-24): the time a create took on that node, recorded in `createOn`. Fakes only, never watched live. It leaves out carrying the first fragments, so it is short for a move to a node on a slow link: on 2026-09-23 such a figure gave 9.2 s where the race needed 14 to 20 s. A host's own `leadMs` still wins. A same-node replacement is not a cold link, so it should do better there; that is to be shown.
 
-**In progress: the three gaps in the `Platform`/`Player` contract.** Tom ruled on 2026-12-22 (the phone's `TODO/ACTIVE.md`) that the phone adopts `PlaybackCoordinator`, and that these go to core first. Checked against the code on 2026-12-24: the phone uses neither `Player` nor `PlaybackRuntime` yet; Android TV implements both as they stand (`ExpoVideoAdapter` swaps its native player inside one `Player`, and its platform tells the screen). So what core must change is to be agreed with the phone before any test is written.
-
-Agreed with the phone, 2026-12-24:
-1. `PlaybackRuntime` asks the platform for a player per request, given the media. The platform may return the same engine object each time (track-player is set up once per process), so the runtime stops an engine on detach and never destroys it. The old engine is stopped, its notification cleared, before the new one loads.
-2. A player may say it needs no surface, and the runtime then does not wait for a host. Audio needs none; video always opens the player screen.
-3. Nothing for lock-screen commands. The phone's `audioRemote.ts` is a module-level holder and goes through its root when it adopts.
+**The player contract is built** (2026-12-24, `COMPLETED.md`), on `develop`, not in `dist`. The phone has two engines to put behind it; nothing real has run on it yet. Web and Android TV will not compile against it until each renames `createPlayer()` to `playerFor(media)`, keeps its player instead of making one per call, destroys it itself, and passes the media to `prepare`.
 
 Next, in order:
-1. Build the two above, tests first. Android TV's `createPlayer()` will be called more than once: tell it.
+1. Rebuild `dist` once Tizen TV says no bundle is being built through the link, then `dist:check`. Tell web and Android TV of the contract when their sessions start.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
 3. The rest of *Core to build or settle*, dropping what the code already does. Next to check: `look_ahead_ms`, throughput, probing a standby.
 
@@ -46,6 +41,7 @@ vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for t
 Decisions, with reasons:
 - A start's cost is the time its create took, and only creates count: a replacement is always a create, planning included, and a PATCH may start nothing. A create stating no production is not a sample. The media is never asked (Tom, 2026-09-23).
 - With no recent sample the last old one is used. A session is reaped only after an idle window as long as the 30 minute evidence limit, so its replacement would otherwise never have one.
+- `playerFor`, not `createPlayer` called more often: web and Android TV make a new engine on each call, so the old name would have leaked one per title without a word. The rename fails their build instead. The platform makes the players, so it destroys them (the IoC rule on lifecycles).
 - One player per request from the platform, not one routing `Player` per host: `holdsThroughLead` and `needsProducedSource` belong to an engine, and an idle engine's events cannot leak.
 - A node that answered with any status is never `transport`. The kind is corrected in core, not guarded in each client, since the web and the phone both read it.
 - A replacement's lead never passes the buffer left less `REPLACEMENT_JOIN_MARGIN_MS` (2 s, a guess): a dead source fetches nothing, so a later start would never be reached. A lead cut short this way still gives the node most of its start time.

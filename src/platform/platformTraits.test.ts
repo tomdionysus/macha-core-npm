@@ -3,7 +3,7 @@ import { buildPlatformTraits, platformTraits, type PlatformTarget } from './plat
 import type { Platform } from './Platform.js';
 
 function platform(name: Platform['name']): Platform {
-  return { name, capabilities: () => { throw new Error('unused'); }, createPlayer: () => { throw new Error('unused'); } };
+  return { name, capabilities: () => { throw new Error('unused'); }, playerFor: () => { throw new Error('unused'); } };
 }
 
 describe('buildPlatformTraits', () => {

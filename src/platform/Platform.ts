@@ -1,4 +1,4 @@
-import type { MediaTechnicalProfile, PlaybackCapabilities, PlaybackEvent, PlaybackSource, PlaybackTimeRange } from '../types.js';
+import type { MediaSummary, MediaTechnicalProfile, PlaybackCapabilities, PlaybackEvent, PlaybackSource, PlaybackTimeRange } from '../types.js';
 
 export type PlaybackListener = (event: PlaybackEvent) => void;
 export type PlaybackFailureListener = (error: Error) => void;
@@ -182,10 +182,16 @@ export interface Player {
    * sends nothing while paused, as before.
    */
   readonly needsPipelineKeptWarm?: boolean;
+  /**
+   * Whether this player presents nothing, as an audio engine does.
+   *
+   * Core holds a start until a host is attached, since a picture played into
+   * nothing is lost. A player that says this is started at once and is never
+   * handed a host. Opt-in, and absent means a surface is needed.
+   */
+  readonly needsNoSurface?: boolean;
   /** Unbind presentation without changing playback/resource ownership. */
   detachHost?(): void;
-  /** Final player destruction. This is resource-destructive. */
-  detach(): void;
   /**
    * Attach a source at a source-generation-local position and request
    * playback.
@@ -309,6 +315,18 @@ export interface Platform {
   /** Native/system volume when the platform owns audio volume, otherwise undefined. */
   initialVolume?(): number | undefined;
   capabilities(): Promise<PlaybackCapabilities>;
-  createPlayer(): Player;
+  /**
+   * Which of this platform's players plays this media.
+   *
+   * Asked once for every request, after the previous one has been closed and
+   * its player stopped, and also by `PlaybackRuntime.prepare`. **Answer with a
+   * player you hold; do not make one on each call.** The platform makes its
+   * players, so it keeps and destroys them: core stops a player and unbinds
+   * its host, and never destroys it. Return the same object for as long as the
+   * same engine should play, and core leaves its host and volume alone.
+   *
+   * Throwing fails the request, with the error as its `fatalError`.
+   */
+  playerFor(media: MediaSummary): Player;
   exitApplication?(): void;
 }

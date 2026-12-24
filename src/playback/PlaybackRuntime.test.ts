@@ -65,9 +65,14 @@ function session(media: MediaSummary, sessionId = `session:${media.id}`): Playba
 
 class FakePlatform implements Platform {
   readonly name = 'web' as const;
-  constructor(readonly player: FakePlayer) {}
+  /** What the runtime asked a player for, in order. */
+  readonly askedFor: string[] = [];
+  constructor(private readonly choose: FakePlayer | ((media: MediaSummary) => Player)) {}
   capabilities = vi.fn(async () => capabilities());
-  createPlayer(): Player { return this.player; }
+  playerFor(media: MediaSummary): Player {
+    this.askedFor.push(media.id);
+    return typeof this.choose === 'function' ? this.choose(media) : this.choose;
+  }
 }
 
 function resolver(): PlaybackResolver & {
@@ -102,7 +107,7 @@ describe('PlaybackRuntime ownership state machine', () => {
       streams: [],
     };
 
-    runtime.prepare(profile);
+    runtime.prepare(movie('A'), profile);
     await vi.waitFor(() => expect(platform.capabilities).toHaveBeenCalledTimes(1));
     expect(player.prepareCalls).toEqual([profile]);
 
@@ -350,7 +355,6 @@ describe('PlaybackRuntime ownership state machine', () => {
 
     expect(player.detachHostCalls).toBe(1);
     expect(player.attachCalls).toBe(2);
-    expect(player.detachCalls).toBe(0);
     expect(api.resolve).toHaveBeenCalledTimes(1);
     expect(api.stop).not.toHaveBeenCalled();
     await runtime.stop();
@@ -487,7 +491,7 @@ describe('PlaybackRuntime lifecycle edges', () => {
     await runtime.stop();
   });
 
-  it('detaches the player and drops its listeners when disposed', async () => {
+  it('stops the player and unbinds its host when disposed, leaving the player to the platform that made it', async () => {
     const player = new FakePlayer();
     const runtime = new PlaybackRuntime(new FakePlatform(player), resolver());
     runtime.attach(host());
@@ -495,7 +499,8 @@ describe('PlaybackRuntime lifecycle edges', () => {
 
     await runtime.dispose();
 
-    expect(player.detachCalls).toBe(1);
+    expect(player.stopCalls).toBeGreaterThanOrEqual(1);
+    expect(player.detachHostCalls).toBe(1);
   });
 
   it('closes the open session when disposed mid-playback', async () => {
@@ -522,7 +527,7 @@ describe('PlaybackRuntime lifecycle edges', () => {
     await runtime.dispose();
     await runtime.dispose();
 
-    expect(player.detachCalls).toBe(1);
+    expect(player.detachHostCalls).toBe(1);
   });
 
   it('ignores a stop after disposal, since there is nothing left to own', async () => {
@@ -746,29 +751,31 @@ describe('what a host sees through the runtime', () => {
     await runtime.stop();
   });
 
-  it('applies a volume to the player, and does not require a player to have one', () => {
+  it('applies a volume to the player, and does not require a player to have one', async () => {
     // The docblock on setVolume records two separate occasions when applying a
     // level was confused with persisting one. This pins the half core owns:
-    // it forwards the number it is given and holds nothing.
-    // Assigned through a cast because the shared `FakePlayer` declares
-    // `setVolume()` with no parameters and discards the level, so nothing can
-    // observe it as it stands, noted in ACTIVE's low register rather than
-    // widened here, since the double ships on the `./testing` export.
-    const applied: number[] = [];
+    // it forwards the number it is given.
     const player = new FakePlayer();
-    (player as { setVolume: (volume: number) => void }).setVolume = (volume) => { applied.push(volume); };
     const runtime = new PlaybackRuntime(new FakePlatform(player), resolver());
+    runtime.attach(host());
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/movies/A' });
 
     runtime.setVolume(0);
     runtime.setVolume(0.35);
-    expect(applied).toEqual([0, 0.35]);
+    expect(player.volumeCalls).toEqual([0, 0.35]);
+    await runtime.stop();
 
     // A player need not do app volume at all; the hook is optional and a
     // platform without one must not throw on a level it cannot apply.
     const silentPlayer = new FakePlayer();
     (silentPlayer as { setVolume?: unknown }).setVolume = undefined;
     const withoutVolume = new PlaybackRuntime(new FakePlatform(silentPlayer), resolver());
-    expect(() => withoutVolume.setVolume(0.5)).not.toThrow();
+    withoutVolume.setVolume(0.5);
+    withoutVolume.attach(host());
+    await withoutVolume.play({ media: movie('A'), startPositionMs: 0, returnTo: '/movies/A' });
+    expect(() => withoutVolume.setVolume(0.2)).not.toThrow();
+    expect(withoutVolume.getSnapshot().phase).toBe('playing');
+    await withoutVolume.stop();
   });
 
   it('does not notify a host about a returnTo that changes nothing', async () => {
@@ -829,3 +836,131 @@ describe('a paused start', () => {
   });
 });
 
+/**
+ * Tom, 2026-12-22: the phone adopts the coordinator, and it plays audio and
+ * video on two engines. Agreed with it 2026-12-24.
+ */
+describe('a player for each request', () => {
+  function track(id: string): MediaSummary {
+    return { ...movie(id), kind: 'track' };
+  }
+
+  function twoEngines() {
+    const audio = new FakePlayer();
+    audio.needsNoSurface = true;
+    const video = new FakePlayer();
+    const platform = new FakePlatform((media) => (media.kind === 'track' ? audio : video));
+    return { audio, video, platform };
+  }
+
+  it('asks the platform which player plays the media, and only once there is some', async () => {
+    const { audio, video, platform } = twoEngines();
+    const runtime = new PlaybackRuntime(platform, resolver());
+    runtime.attach(host());
+    expect(platform.askedFor).toEqual([]);
+
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/' });
+    await runtime.play({ media: track('T'), startPositionMs: 0, returnTo: '/' });
+
+    expect(platform.askedFor).toEqual(['A', 'T']);
+    expect(video.playCalls).toHaveLength(1);
+    expect(audio.playCalls).toHaveLength(1);
+    await runtime.stop();
+  });
+
+  it('stops the old player before asking for the new one, and unbinds it before the new one plays', async () => {
+    const { audio, video } = twoEngines();
+    const stopsWhenAsked: number[] = [];
+    let unboundWhenPlayed: number | undefined;
+    const play = audio.play.bind(audio);
+    audio.play = (...args) => { unboundWhenPlayed = video.detachHostCalls; return play(...args); };
+    const platform = new FakePlatform((media) => {
+      if (media.kind !== 'track') return video;
+      stopsWhenAsked.push(video.stopCalls);
+      return audio;
+    });
+    const runtime = new PlaybackRuntime(platform, resolver());
+    runtime.attach(host());
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/' });
+
+    await runtime.play({ media: track('T'), startPositionMs: 0, returnTo: '/' });
+
+    expect(stopsWhenAsked).toHaveLength(1);
+    expect(stopsWhenAsked[0]).toBeGreaterThanOrEqual(1);
+    expect(unboundWhenPlayed).toBe(1);
+    // An idle engine's late event is not the current title's news.
+    video.fail(new Error('late'));
+    expect(runtime.getSnapshot().phase).toBe('playing');
+    await runtime.stop();
+  });
+
+  it('neither unbinds nor binds again when the same player comes back', async () => {
+    const player = new FakePlayer();
+    const runtime = new PlaybackRuntime(new FakePlatform(player), resolver());
+    runtime.attach(host());
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/' });
+    await runtime.play({ media: movie('B'), startPositionMs: 0, returnTo: '/' });
+
+    expect(player.attachCalls).toBe(1);
+    expect(player.detachHostCalls).toBe(0);
+    await runtime.stop();
+  });
+
+  it('gives a new player the host already attached and the level last set', async () => {
+    const first = new FakePlayer();
+    const second = new FakePlayer();
+    const runtime = new PlaybackRuntime(new FakePlatform((media) => (media.id === 'A' ? first : second)), resolver());
+    runtime.attach(host());
+    runtime.setVolume(0.35);
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/' });
+    await runtime.play({ media: movie('B'), startPositionMs: 0, returnTo: '/' });
+
+    expect(first.attachCalls).toBe(1);
+    expect(first.volumeCalls).toEqual([0.35]);
+    expect(second.attachCalls).toBe(1);
+    expect(second.volumeCalls).toEqual([0.35]);
+    await runtime.stop();
+  });
+
+  it('starts a player that needs no surface without waiting for a host, and hands it none', async () => {
+    const { audio, platform } = twoEngines();
+    const runtime = new PlaybackRuntime(platform, resolver());
+
+    void runtime.play({ media: track('T'), startPositionMs: 0, returnTo: '/' });
+    await vi.waitFor(() => expect(audio.playCalls).toHaveLength(1));
+
+    const surface = host();
+    runtime.attach(surface);
+    runtime.detach(surface);
+    expect(audio.attachCalls).toBe(0);
+    expect(audio.detachHostCalls).toBe(0);
+    await runtime.stop();
+  });
+
+  it('prepares the player that would play the media, not the one playing', async () => {
+    const { audio, video, platform } = twoEngines();
+    const runtime = new PlaybackRuntime(platform, resolver());
+    await runtime.play({ media: track('T'), startPositionMs: 0, returnTo: '/' });
+    const audioPrepared = audio.prepareCalls.length;
+
+    const profile: MediaTechnicalProfile = { mediaId: 'macha:A', format: 'mp4', durationMs: 1, bitrate: 1, streams: [] };
+    runtime.prepare(movie('A'), profile);
+
+    expect(video.prepareCalls).toEqual([profile]);
+    expect(audio.prepareCalls).toHaveLength(audioPrepared);
+    expect(audio.stopCalls).toBe(0);
+    await runtime.stop();
+  });
+
+  it('fails the request in view when the platform has no player for it', async () => {
+    const api = resolver();
+    const runtime = new PlaybackRuntime(new FakePlatform(() => { throw new Error('no engine'); }), api);
+    runtime.attach(host());
+
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/' });
+
+    expect(runtime.getSnapshot()).toMatchObject({ phase: 'failed', request: { media: { id: 'A' } } });
+    expect(runtime.getSnapshot().fatalError?.message).toBe('no engine');
+    expect(api.resolve).not.toHaveBeenCalled();
+  });
+});

@@ -8,6 +8,18 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## The player contract: a player for each request (2026-12-24)
+
+Tom ruled on 2026-12-22 that the phone adopts `PlaybackCoordinator`; the shape was agreed with it on 2026-12-24.
+
+- `Platform.playerFor(media)` replaces `createPlayer()`. The runtime asks once per request, after the old title is closed and its player stopped. A different player gets the attached host and the last volume, and the old one is unbound; the same player is left alone.
+- `Player.detach()` is gone: the platform makes its players and destroys them. `dispose()` stops and unbinds.
+- `Player.needsNoSurface`: no wait for a host, and none handed over.
+- `prepare(media, profile)` prepares the player that would play the media.
+- A throw from `playerFor` fails the request in view.
+
+The first red was only the missing method, so nine rules were then broken one at a time, and each turned a test red. Full suite 1720 tests in 92 files, typecheck and `lint:platform` pass. Fakes only.
+
 ## Core measures what a start costs (2026-12-24)
 
 `createOn` records how long a create took, when the node states it has produced something, and `startCostEstimate` reads it. Past the 30 minute limit the last sample still stands. Two tests seen red (no estimate after a 4 s create; none past the limit), two guards on creates that say nothing. Full suite, typecheck and `lint:platform` all exit 0. Fakes only.
