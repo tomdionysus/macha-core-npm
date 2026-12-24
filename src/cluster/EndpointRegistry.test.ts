@@ -51,6 +51,30 @@ describe('EndpointRegistry', () => {
     expect(registry.candidates().map((candidate) => candidate.endpoint.id)).toEqual(['http://a', 'http://b']);
   });
 
+  it('walks a node that has just failed once before a sticky one that keeps failing, when both are cooling', () => {
+    let now = 1_000;
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']), () => now);
+    registry.recordSuccess('http://a');
+    registry.recordProbeFailure('http://a');
+    now += 10_000;
+    registry.recordProbeFailure('http://a');
+    registry.recordProbeFailure('http://b');
+
+    expect(registry.candidates().map((candidate) => candidate.endpoint.id)).toEqual(['http://b', 'http://a']);
+    expect(registry.selectionAxis()).toBe('availability');
+  });
+
+  it('keeps the sticky endpoint first through a blip that fails every probe', () => {
+    let now = 1_000;
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']), () => now);
+    registry.recordSuccess('http://b');
+    registry.recordProbeFailure('http://a');
+    now += 5;
+    registry.recordProbeFailure('http://b');
+
+    expect(registry.candidates().map((candidate) => candidate.endpoint.id)).toEqual(['http://b', 'http://a']);
+  });
+
   it('supports excluding an endpoint during one failover attempt', () => {
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
     expect(registry.candidates(new Set(['http://a'])).map((candidate) => candidate.endpoint.id)).toEqual(['http://b']);

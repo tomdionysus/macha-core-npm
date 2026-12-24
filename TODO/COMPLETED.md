@@ -8,6 +8,14 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Order while every node cools, one URL normaliser, and the connection check's URL (2026-12-24)
+
+- With every node cooling, the sticky one was walked first however long it had been failing. Cooling nodes now rank by cooldown step before the preference. A blip that fails every probe together still leaves the sticky node first.
+- **Breaking, in 0.24.0:** `normalizeUrl` and `normalizeUrls` are gone; they were the same code as `normalizeBaseUrl` and `normalizeConnectionEndpoints`. No client used either; the web uses the second of the kept ones.
+- `checkEndpointConfiguration` asked the bare health URL, and the server puts no `Cache-Control` on that answer. It now uses the health cycle's never-repeated URL (`src/api/probeUrl.ts`).
+
+3 new tests: two seen red first, and the blip test, green before and after, holding the order as it was. Gate: 1799 tests in 95 files, type check, no-DOM check and build. Fakes only.
+
 ## A proxy's 5xx in the health cycle (2026-12-24)
 
 The health cycle counted any HTTP answer as the cluster answering, so with every node gone behind a proxy the outage was never reported, and one already reported was cleared. A probe answered 5xx now reads the body, inside the request's own deadline, and applies `isGatewayConnectionFailure`: 502 and 504, or a 500 or 503 with no JSON, are no answer from Macha. A node's own 503 while starting is always JSON (`health_response` in the server, read 2026-12-24) and still counts as an answer. Either way the node is charged a failed probe, as before.

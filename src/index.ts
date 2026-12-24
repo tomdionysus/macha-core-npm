@@ -32,8 +32,6 @@ export {
 export {
   MachaClientConfiguration,
   parseEndpointList,
-  normalizeUrl,
-  normalizeUrls,
   type MachaClientConfigurationOptions,
 } from './runtime/configuration.js';
 export {

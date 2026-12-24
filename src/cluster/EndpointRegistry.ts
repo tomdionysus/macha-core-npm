@@ -342,10 +342,10 @@ type MeasuredAxis = typeof MEASURED_AXES[number];
 
 /**
  * The axes settled before any measurement is consulted, in order, as the slots
- * of one sort key: good standing before lapsed, reachable before cooling, the
- * sticky preference, then,
- * among endpoints that are all cooling, whichever is ready soonest, then the
- * consecutive failure count.
+ * of one sort key: good standing before lapsed, reachable before cooling (and a
+ * shorter cooldown step before a longer), the sticky preference, then, among
+ * endpoints on the same step, whichever is ready soonest, then the consecutive
+ * failure count.
  *
  * They come first because they are about whether an endpoint can be used at
  * all rather than how well it performs. They are also a total order for free:
@@ -778,7 +778,11 @@ export class EndpointRegistry {
     const ready = (entry.health.retryAt ?? 0) <= now;
     return [
       this.isLapsed(entry.endpoint, entry.health, now) ? 1 : 0,
-      ready ? 0 : 1,
+      // By cooldown step, not a flag: the preference must not put a node that
+      // keeps failing ahead of one that has failed once, yet must survive a
+      // blip that fails every node together. Failures past the last step tell
+      // two dead nodes apart by nothing useful.
+      ready ? 0 : Math.min(entry.health.consecutiveFailures, FAILURE_COOLDOWN_MS.length),
       entry.endpoint.id === this.preferredId ? 0 : 1,
       ready ? 0 : entry.health.retryAt ?? 0,
       entry.health.consecutiveFailures,

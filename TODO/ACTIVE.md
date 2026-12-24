@@ -32,13 +32,14 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from the proxy probe commit (2026-12-24, `dist:hash` `80c399a09325`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend the two standby mends, and load and deadlines kept for every address of a node. No device has a build with these.
+`dist` is built from the cooling order commit (2026-12-24, `dist:hash` `173b441eeaa1`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend the two standby mends, and load and deadlines kept for every address of a node. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 Decisions, with reasons:
+- When every node is cooling, the one on the shorter cooldown step goes first, and the sticky one only among equals. Ignoring the preference altogether would let a Wi-Fi blip, which fails every probe together, move the session's node on a millisecond.
 - A node's reported load ranks it for 60 s (`CAPACITY_MAX_AGE_MS`, a guess), six health cycles; then the axis abstains, and `capacity()` still answers with its time. Its stated deadlines do not expire: they are configuration, not a measurement.
 - A quality cap on a remux makes it a transcode only when the node would refuse it: a bitrate cap, or a height below the source's. With the height not known the remux stands, since a recovery restates such a pair from a session the node accepted, and a re-encode would cost quality for nothing.
 - A cap that turns a copy into a transcode mid-play does not pause as a mode switch does. That is Tom's open question, and his ruling was about modes.
@@ -219,10 +220,7 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **The low-priority register**, being checked against the code (from 2026-12-24; its own text and line numbers are of September). *(archive: "Low: the register", "Coverage")*
   - Settled, nothing to do: a catalogue that is not ready no longer cools the node (`catalogue_unavailable` is uncharged, `83c53e9`); the health probe does not rely on `no-store` (its URL is unique); `dolby_vision_profile: 0` never arrives, as the server sends the field only when it is not zero (`playback.cpp:645`, and its `streaming.md`). The 8 s transcode standby window is deliberate, with its reason at the constant, so the web's note that core "has to widen" it is out of date.
   - Still there: `ARTWORK_ENDPOINT_TIMEOUT_MS` equals the inner request timeout; `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.
-  - Read, real, not mended (2026-12-24, by reading only; no test yet):
-    1. With every endpoint cooling, the sticky one is walked first however long its cooldown (`absoluteKey`). Only failed probes can leave it so, as a failed request clears the preference.
-    2. `normalizeUrl` (`configuration.ts:262`, exported) and `normalizeBaseUrl` (`httpCompat.ts:103`) are the same code. Delete one.
-    3. `checkEndpointConfiguration` asks the bare health URL with `no-store` alone, so a cache on the path could answer for a dead node. Whether the server marks that answer uncacheable is not checked.
+  - Read, real, not mended: none left of the first six (all six mended 2026-12-24).
   - Read, to be judged: a failed probe cools a node for 0.5 s and the next probe is 10 s away, so it is ready again long before it is asked. `lapsed` now covers a node that goes on failing.
   - Not yet read: abort signals on the acquisition and manage calls; `no-store` alone in `MachaManageApi.ts`; the `macha-client-bandwidth:` key. The other hyphenated keys have moved, with the old names adopted on read (`configuration.ts:11`).
   - Coverage measured 2026-12-24 on 1739 passing tests: statements 91.65%, branches 86.01%, functions 90.21% (2026-09-20: 94.99, 86.45, 93.12). Lowest by branch: `UsersApi` 44%, `ClusterStatusRouter` 60%, `ClusterAcquisitionApi` 67% (functions 14%), `hlsWalk` 70%, `books` 71%.

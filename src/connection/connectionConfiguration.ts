@@ -1,4 +1,5 @@
 import { mergeRequestHeaders, normalizeBaseUrl } from '../api/httpCompat.js';
+import { cacheBustedProbeUrl } from '../api/probeUrl.js';
 import { LIVENESS_PATH } from '../api/serverConnection.js';
 
 export const CONNECTION_CHECK_TIMEOUT_MS = 4_000;
@@ -112,7 +113,7 @@ export async function checkEndpointConfiguration(
   let pendingResponse = false;
   const results = await Promise.all(endpoints.map(async (endpoint) => {
     const attempt = await observeWithin(
-      fetchImpl(`${endpoint}${LIVENESS_PATH}`, {
+      fetchImpl(cacheBustedProbeUrl(endpoint, LIVENESS_PATH), {
         method: 'GET',
         headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }),
         cache: 'no-store',

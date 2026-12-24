@@ -36,7 +36,15 @@ describe('connection configuration', () => {
     const result = await checkEndpointConfiguration(['http://node-a:7438', '', '  '], fetchMock as unknown as typeof fetch, 50);
     expect(result.endpoints).toEqual(['http://node-a:7438']);
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('http://node-a:7438/api/v1/health');
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/^http:\/\/node-a:7438\/api\/v1\/health(\?|$)/);
+  });
+
+  it('never asks the same URL twice, so no cache can answer for a node that is gone', async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request) => new Response('{}', { status: 200 }));
+    await checkEndpointConfiguration(['http://a'], fetchMock as unknown as typeof fetch, 50);
+    await checkEndpointConfiguration(['http://a'], fetchMock as unknown as typeof fetch, 50);
+    const [first, second] = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(second).not.toBe(first);
   });
 
   it('accepts an endpoint that answered without confirming it is Macha', async () => {

@@ -1,3 +1,4 @@
+import { normalizeConnectionEndpoints } from '../connection/connectionConfiguration.js';
 import { machaHost } from './host.js';
 import { readAdopted, type StorageLike } from '../state/storage.js';
 import { machaCoreKey } from './storageKeys.js';
@@ -56,7 +57,7 @@ export class MachaClientConfiguration {
 
   constructor(options: MachaClientConfigurationOptions = {}) {
     this.storageOverride = options.storage;
-    this.environment = normalizeUrls(options.environmentEndpoints ?? []);
+    this.environment = normalizeConnectionEndpoints(options.environmentEndpoints ?? []);
     this.pinned = options.pinnedEndpoints ?? false;
   }
 
@@ -136,7 +137,7 @@ export class MachaClientConfiguration {
 
     const configured = this.storage.getItem(SERVER_URL_KEY);
     if (configured !== null) {
-      const migrated = normalizeUrls([configured]);
+      const migrated = normalizeConnectionEndpoints([configured]);
       this.writeEndpointValue(migrated, BOOTSTRAP_ENDPOINTS_KEY);
       this.storage.removeItem(SERVER_URL_KEY);
       return migrated;
@@ -150,7 +151,7 @@ export class MachaClientConfiguration {
   }
 
   setBootstrapEndpoints(urls: readonly string[]): void {
-    const normalized = normalizeUrls(urls);
+    const normalized = normalizeConnectionEndpoints(urls);
     // Clearing the configuration removes it, exactly as
     // `setDiscoveredEndpoints` does; the two setters used to disagree about
     // what an empty list means, and this one wrote a record that then read
@@ -174,7 +175,7 @@ export class MachaClientConfiguration {
   }
 
   setDiscoveredEndpoints(urls: readonly string[]): void {
-    const normalized = normalizeUrls(urls).slice(0, MAX_DISCOVERED_ENDPOINTS);
+    const normalized = normalizeConnectionEndpoints(urls).slice(0, MAX_DISCOVERED_ENDPOINTS);
     if (normalized.length === 0) {
       this.storage.removeItem(DISCOVERED_ENDPOINTS_KEY);
       return;
@@ -192,7 +193,7 @@ export class MachaClientConfiguration {
       if (record.version !== 1 || !Array.isArray(record.urls) || record.urls.some((url) => typeof url !== 'string')) {
         throw new Error('invalid endpoint state');
       }
-      const normalized = normalizeUrls(record.urls);
+      const normalized = normalizeConnectionEndpoints(record.urls);
       if (JSON.stringify(record.urls) !== JSON.stringify(normalized)) this.healEndpointValue(normalized, key);
       return normalized;
     } catch {
@@ -253,27 +254,8 @@ export class MachaClientConfiguration {
 export function parseEndpointList(...values: ReadonlyArray<string | undefined>): string[] {
   for (const value of values) {
     if (value === undefined) continue;
-    const endpoints = normalizeUrls(value.split(/[\n,]/));
+    const endpoints = normalizeConnectionEndpoints(value.split(/[\n,]/));
     if (endpoints.length > 0) return endpoints;
   }
   return [];
-}
-
-export function normalizeUrl(url: string): string {
-  const value = url.trim();
-  if (!value || value === '/') return '';
-  return value.replace(/\/+$/, '');
-}
-
-export function normalizeUrls(urls: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const url of urls) {
-    const normalized = normalizeUrl(url);
-    if (!normalized) continue;
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    result.push(normalized);
-  }
-  return result;
 }
