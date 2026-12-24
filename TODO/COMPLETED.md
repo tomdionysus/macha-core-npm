@@ -8,6 +8,16 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A node's load and deadlines, for every address it has (2026-12-24)
+
+Two register entries in the cluster code, both real.
+
+- Load and playback deadlines were kept only under the address the node advertises. A node configured by a LAN address was never ranked on load, and its deadlines fell back to the published floor. The health cycle now records them for every endpoint with that node's id (`EndpointRegistry.nodeEndpointIds`). An endpoint has its id once it has been asked to name itself, so the first cycle may miss it.
+- So a start on a node used by its LAN address now asks with `start=async` where the node supports it, as one by its advertised name already did.
+- Load never expired, and was dated by a duration clock. The registry now dates both records itself, and load older than `CAPACITY_MAX_AGE_MS` no longer ranks. `recordCapacity` and `recordPlaybackBudgets` take no `observedAt`; no client calls either.
+
+2 new tests, both seen red first. Gate: 1789 tests in 95 files, type check, no-DOM check and build. Fakes only.
+
 ## Standbys during a failover, and after their preflight (2026-12-24)
 
 Two register entries in `PlaybackCoordinator`, both real.

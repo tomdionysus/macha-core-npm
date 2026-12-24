@@ -59,7 +59,6 @@ describe('the registry keeps stated deadlines apart from measured load', () => {
     endpoints.recordPlaybackBudgets('https://node-a.test', {
       startupTimeoutMs: 15_000,
       segmentTimeoutMs: 6_000,
-      observedAt: 1,
     });
     expect(endpoints.playbackBudgets('https://node-a.test'))
       .toMatchObject({ startupTimeoutMs: 15_000, segmentTimeoutMs: 6_000 });
@@ -73,9 +72,8 @@ describe('the registry keeps stated deadlines apart from measured load', () => {
     endpoints.recordPlaybackBudgets('https://node-a.test', {
       startupTimeoutMs: 15_000,
       segmentTimeoutMs: 6_000,
-      observedAt: 1,
     });
-    endpoints.recordPlaybackBudgets('https://node-a.test', { observedAt: 2 });
+    endpoints.recordPlaybackBudgets('https://node-a.test', {});
 
     const stated = endpoints.playbackBudgets('https://node-a.test');
     expect(stated?.startupTimeoutMs).toBeUndefined();
@@ -87,7 +85,7 @@ describe('the registry keeps stated deadlines apart from measured load', () => {
 
   it('does not conflate stated deadlines with self-reported load', () => {
     const endpoints = registry();
-    endpoints.recordCapacity('https://node-a.test', { load1: 2.6, cores: 4, observedAt: 1 });
+    endpoints.recordCapacity('https://node-a.test', { load1: 2.6, cores: 4 });
     expect(endpoints.playbackBudgets('https://node-a.test')).toBeUndefined();
     expect(endpoints.capacity('https://node-a.test')).toMatchObject({ load1: 2.6 });
   });

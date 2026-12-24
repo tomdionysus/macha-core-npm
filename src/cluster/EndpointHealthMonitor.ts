@@ -1,7 +1,7 @@
 import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders } from '../api/httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from '../api/SessionManager.js';
 import { MachaClusterStatusApi, type ClusterStatusApi } from '../api/ClusterStatusApi.js';
-import { endpointId, type EndpointRegistry, type MachaEndpoint } from './EndpointRegistry.js';
+import { type EndpointRegistry, type MachaEndpoint } from './EndpointRegistry.js';
 import { reportClusterReachable, reportClusterUnreachable } from '../api/serverConnection.js';
 import type { MachaClientConfiguration } from '../runtime/configuration.js';
 import { LIVENESS_PATH } from '../api/serverConnection.js';
@@ -318,16 +318,17 @@ export async function discoverClusterEndpoints(
         registry.recordNodeState(node.id, node.state);
       }
     }
-    const observedAt = machaHost().now();
     for (const node of online) {
-      registry.recordCapacity(endpointId(node.api_endpoint!), {
+      // Kept for every address that reaches the node: the one in use is often
+      // a configured LAN address, not the name the node advertises.
+      const addresses = registry.nodeEndpointIds(node.id);
+      const capacity = {
         ...(node.runtime.process_cpu_percent !== undefined ? { cpuPercent: node.runtime.process_cpu_percent } : {}),
         ...(node.runtime.load1 !== undefined ? { load1: node.runtime.load1 } : {}),
         ...(node.runtime.cpu_cores !== undefined ? { cores: node.runtime.cpu_cores } : {}),
         // Null when the node has no fresh reading, which is not a figure.
         ...(typeof node.storage?.free_bytes === 'number' ? { storageAvailableBytes: node.storage.free_bytes } : {}),
-        observedAt,
-      });
+      };
       // Deadlines rather than load, and recorded even when the node reports
       // neither: an entry that says "this node has been heard from and said
       // nothing" is different from no entry at all, and the difference is what
@@ -336,7 +337,7 @@ export async function discoverClusterEndpoints(
       // Read here rather than from the session payload because the budget has
       // to be known for a node this client may be about to fail over to, before
       // it has ever created a session there.
-      registry.recordPlaybackBudgets(endpointId(node.api_endpoint!), {
+      const budgets = {
         ...(node.playback?.startup_timeout_ms !== undefined
           ? { startupTimeoutMs: node.playback.startup_timeout_ms }
           : {}),
@@ -359,8 +360,11 @@ export async function discoverClusterEndpoints(
         ...(node.playback?.pipeline_idle_ms !== undefined
           ? { pipelineIdleMs: node.playback.pipeline_idle_ms }
           : {}),
-        observedAt,
-      });
+      };
+      for (const id of addresses) {
+        registry.recordCapacity(id, capacity);
+        registry.recordPlaybackBudgets(id, budgets);
+      }
     }
   } catch {
     // Membership discovery is opportunistic. Health probing of already-known

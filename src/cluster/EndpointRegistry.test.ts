@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { EndpointBandwidth } from './EndpointBandwidth.js';
 import { memoryStorage } from '../runtime/host.js';
 import { clearClientDiagnostics, clientDiagnosticsSnapshot, configureClientDiagnostics } from '../diagnostics/ClientLog.js';
-import { bootstrapEndpoints, EndpointRegistry } from './EndpointRegistry.js';
+import { bootstrapEndpoints, CAPACITY_MAX_AGE_MS, EndpointRegistry } from './EndpointRegistry.js';
 
 describe('EndpointRegistry', () => {
   it('normalizes and deduplicates bootstrap endpoints without losing order', () => {
@@ -371,19 +371,33 @@ describe('EndpointRegistry', () => {
       const registry = new EndpointRegistry(bootstrapEndpoints(['http://busy', 'http://idle']));
       registry.recordLatency('http://busy', 20);
       registry.recordLatency('http://idle', 21);
-      registry.recordCapacity('http://busy', { load1: 8, cores: 4, observedAt: 1 });
-      registry.recordCapacity('http://idle', { load1: 1, cores: 4, observedAt: 1 });
+      registry.recordCapacity('http://busy', { load1: 8, cores: 4 });
+      registry.recordCapacity('http://idle', { load1: 1, cores: 4 });
 
       expect(ids(registry)).toEqual(['http://idle', 'http://busy']);
       expect(registry.selectionAxis()).toBe('capacity');
+    });
+
+    it('stops ranking on a load nobody has refreshed, and still shows it with its age', () => {
+      let now = 1_000;
+      const registry = new EndpointRegistry(bootstrapEndpoints(['http://busy', 'http://idle']), () => now);
+      registry.recordCapacity('http://busy', { load1: 8, cores: 4 });
+      registry.recordCapacity('http://idle', { load1: 1, cores: 4 });
+
+      now += CAPACITY_MAX_AGE_MS;
+      expect(ids(registry)).toEqual(['http://idle', 'http://busy']);
+      now += 1;
+      expect(ids(registry)).toEqual(['http://busy', 'http://idle']);
+      expect(registry.selectionAxis()).toBe('configured-order');
+      expect(registry.capacity('http://busy')).toEqual({ load1: 8, cores: 4, observedAt: 1_000 });
     });
 
     it('compares load per core rather than raw load', () => {
       // 2.67 is a struggling two-core box and an idle eight-core one. Ranking
       // the raw numbers would put the big machine last for being big.
       const registry = new EndpointRegistry(bootstrapEndpoints(['http://small', 'http://large']));
-      registry.recordCapacity('http://small', { load1: 2.67, cores: 2, observedAt: 1 });
-      registry.recordCapacity('http://large', { load1: 4, cores: 16, observedAt: 1 });
+      registry.recordCapacity('http://small', { load1: 2.67, cores: 2 });
+      registry.recordCapacity('http://large', { load1: 4, cores: 16 });
 
       expect(ids(registry)).toEqual(['http://large', 'http://small']);
       expect(registry.selectionAxis()).toBe('capacity');
@@ -394,8 +408,8 @@ describe('EndpointRegistry', () => {
       // is not a comparison. Falling back to configured order is honest;
       // ranking the raw numbers would be confidently wrong on every cycle.
       const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
-      registry.recordCapacity('http://a', { load1: 9, observedAt: 1 });
-      registry.recordCapacity('http://b', { load1: 1, observedAt: 1 });
+      registry.recordCapacity('http://a', { load1: 9 });
+      registry.recordCapacity('http://b', { load1: 1 });
 
       expect(ids(registry)).toEqual(['http://a', 'http://b']);
       expect(registry.selectionAxis()).toBe('configured-order');
@@ -406,8 +420,8 @@ describe('EndpointRegistry', () => {
       // demoted, work leaves, load falls, node promoted. The minimum relative
       // difference is the damping on that loop.
       const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
-      registry.recordCapacity('http://a', { load1: 2.0, cores: 4, observedAt: 1 });
-      registry.recordCapacity('http://b', { load1: 1.7, cores: 4, observedAt: 1 });
+      registry.recordCapacity('http://a', { load1: 2.0, cores: 4 });
+      registry.recordCapacity('http://b', { load1: 1.7, cores: 4 });
 
       expect(ids(registry)).toEqual(['http://a', 'http://b']);
       expect(registry.selectionAxis()).toBe('configured-order');
@@ -420,17 +434,17 @@ describe('EndpointRegistry', () => {
       registry.recordSuccess('http://a');
       registry.recordLatency('http://a', 400);
       registry.recordLatency('http://b', 20);
-      registry.recordCapacity('http://a', { load1: 8, cores: 4, observedAt: 1 });
-      registry.recordCapacity('http://b', { load1: 1, cores: 4, observedAt: 1 });
+      registry.recordCapacity('http://a', { load1: 8, cores: 4 });
+      registry.recordCapacity('http://b', { load1: 1, cores: 4 });
 
       expect(ids(registry)).toEqual(['http://a', 'http://b']);
       expect(registry.selectionAxis()).toBe('sticky');
     });
 
     it('publishes the evidence behind the ordering, absent where it has none', () => {
-      const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+      const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']), () => 7);
       registry.recordLatency('http://a', 30);
-      registry.recordCapacity('http://a', { load1: 1, cores: 4, cpuPercent: 25, observedAt: 7 });
+      registry.recordCapacity('http://a', { load1: 1, cores: 4, cpuPercent: 25 });
 
       const [a, b] = registry.snapshot();
       expect(a.latencyMs).toBe(30);
@@ -752,8 +766,8 @@ describe('transcode rates (server 0.70.0)', () => {
   it('answers the best rate any node measured for a kind, and nothing for a kind none has', () => {
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
     const uhd10 = { codec: 'hevc', bitDepth: 10, heightClass: 2160 };
-    registry.recordPlaybackBudgets('http://a', { observedAt: 1, transcodeRates: [{ ...uhd10, rate: 0.33 }] });
-    registry.recordPlaybackBudgets('http://b', { observedAt: 1, transcodeRates: [{ ...uhd10, rate: 0.41 }, { codec: 'h264', bitDepth: 8, heightClass: 1080, rate: 3.2 }] });
+    registry.recordPlaybackBudgets('http://a', { transcodeRates: [{ ...uhd10, rate: 0.33 }] });
+    registry.recordPlaybackBudgets('http://b', { transcodeRates: [{ ...uhd10, rate: 0.41 }, { codec: 'h264', bitDepth: 8, heightClass: 1080, rate: 3.2 }] });
     expect(registry.bestTranscodeRate(uhd10)).toBe(0.41);
     expect(registry.bestTranscodeRate({ codec: 'av1', bitDepth: 10, heightClass: 2160 })).toBeUndefined();
   });

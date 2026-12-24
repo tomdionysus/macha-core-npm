@@ -66,6 +66,22 @@ describe('API endpoint health probes', () => {
       expect(registry.capacity('https://peer.example')).toMatchObject({ load1: 1, cores: 4 });
     });
 
+    it('records load and deadlines against every address that reaches the node', async () => {
+      // A LAN address beside the DNS name the node advertises. The one in use
+      // is the LAN one, so evidence kept only under the other never counts.
+      const registry = new EndpointRegistry(bootstrapEndpoints(['http://10.0.0.5:7438']));
+      registry.claimNodeId('http://10.0.0.5:7438', 'peer');
+      const node = {
+        ...nodeAt('https://peer.example', { load1: 1, cpu_cores: 4 }),
+        playback: { startup_timeout_ms: 15_000 },
+      } as unknown as ClusterNodeStatus;
+      await discoverClusterEndpoints(registry, fakeClusterStatusApi([node]));
+      for (const id of ['http://10.0.0.5:7438', 'https://peer.example']) {
+        expect(registry.capacity(id)).toMatchObject({ load1: 1, cores: 4 });
+        expect(registry.playbackBudgets(id)).toMatchObject({ startupTimeoutMs: 15_000 });
+      }
+    });
+
     it('skips a node that has not stated one rather than assembling something', async () => {
       const registry = new EndpointRegistry(bootstrapEndpoints(['http://seed:7438']));
       await discoverClusterEndpoints(registry, fakeClusterStatusApi([nodeAt(undefined)]));

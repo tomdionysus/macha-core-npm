@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too, and the phone has checked its types and tests against them; it adopts them after its launch work. In hand: the low register (below). Its coordinator entries are done. Next are the entries marked *Read, real, not mended*, in order, then *Not yet read*; each fixed only if real and with a test seen red. Then the coverage gaps.
+3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too, and the phone has checked its types and tests against them; it adopts them after its launch work. In hand: the low register (below). Its coordinator entries are done (`08f2ffd`). Next are the entries marked *Read, real, not mended*, in order, then *Not yet read*; each fixed only if real and with a test seen red. Then the coverage gaps.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -32,13 +32,14 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from the standby commit (2026-12-24, `dist:hash` `97299cbbf9a4`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend and the two standby mends. No device has a build with these.
+`dist` is built from the node load commit (2026-12-24, `dist:hash` `a3223d0413d2`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend the two standby mends, and load and deadlines kept for every address of a node. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 Decisions, with reasons:
+- A node's reported load ranks it for 60 s (`CAPACITY_MAX_AGE_MS`, a guess), six health cycles; then the axis abstains, and `capacity()` still answers with its time. Its stated deadlines do not expire: they are configuration, not a measurement.
 - A quality cap on a remux makes it a transcode only when the node would refuse it: a bitrate cap, or a height below the source's. With the height not known the remux stands, since a recovery restates such a pair from a session the node accepted, and a re-encode would cost quality for nothing.
 - A cap that turns a copy into a transcode mid-play does not pause as a mode switch does. That is Tom's open question, and his ruling was about modes.
 - Core takes the download list and queue, not the web's read-ahead (Tom, 2026-12-24: "Downloads only"): whole files on disk with a saved list, and 96 MB in memory in a worker that does not load core, share almost no logic.
@@ -219,12 +220,10 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
   - Settled, nothing to do: a catalogue that is not ready no longer cools the node (`catalogue_unavailable` is uncharged, `83c53e9`); the health probe does not rely on `no-store` (its URL is unique); `dolby_vision_profile: 0` never arrives, as the server sends the field only when it is not zero (`playback.cpp:645`, and its `streaming.md`). The 8 s transcode standby window is deliberate, with its reason at the constant, so the web's note that core "has to widen" it is out of date.
   - Still there: `ARTWORK_ENDPOINT_TIMEOUT_MS` equals the inner request timeout; `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.
   - Read, real, not mended (2026-12-24, by reading only; no test yet):
-    1. Capacity and playback budgets are recorded under `endpointId(api_endpoint)` only (`EndpointHealthMonitor.ts:323,339`). A node configured by another address (a LAN IP beside its DNS name) has its `nodeId` but gets neither, so it is never ranked on load and its deadlines fall back to the published floor. Names and states are already kept by node id.
-    2. Both records' `observedAt` comes from `machaHost().now()`, a duration clock, where the registry's constructor says it is epoch. Nothing reads it, so capacity never expires.
-    3. `probeKnownEndpoints` counts any HTTP answer as reachable, so a proxy's bodiless 502, 503 or 504 on every node still reports the cluster reachable. The probe does not read the body, which `isGatewayConnectionFailure` needs to tell a proxy's 503 from Macha's.
-    4. With every endpoint cooling, the sticky one is walked first however long its cooldown (`absoluteKey`). Only failed probes can leave it so, as a failed request clears the preference.
-    5. `normalizeUrl` (`configuration.ts:262`, exported) and `normalizeBaseUrl` (`httpCompat.ts:103`) are the same code. Delete one.
-    6. `checkEndpointConfiguration` asks the bare health URL with `no-store` alone, so a cache on the path could answer for a dead node. Whether the server marks that answer uncacheable is not checked.
+    1. `probeKnownEndpoints` counts any HTTP answer as reachable, so a proxy's bodiless 502, 503 or 504 on every node still reports the cluster reachable. The probe does not read the body, which `isGatewayConnectionFailure` needs to tell a proxy's 503 from Macha's.
+    2. With every endpoint cooling, the sticky one is walked first however long its cooldown (`absoluteKey`). Only failed probes can leave it so, as a failed request clears the preference.
+    3. `normalizeUrl` (`configuration.ts:262`, exported) and `normalizeBaseUrl` (`httpCompat.ts:103`) are the same code. Delete one.
+    4. `checkEndpointConfiguration` asks the bare health URL with `no-store` alone, so a cache on the path could answer for a dead node. Whether the server marks that answer uncacheable is not checked.
   - Read, to be judged: a failed probe cools a node for 0.5 s and the next probe is 10 s away, so it is ready again long before it is asked. `lapsed` now covers a node that goes on failing.
   - Not yet read: abort signals on the acquisition and manage calls; `no-store` alone in `MachaManageApi.ts`; the `macha-client-bandwidth:` key. The other hyphenated keys have moved, with the old names adopted on read (`configuration.ts:11`).
   - Coverage measured 2026-12-24 on 1739 passing tests: statements 91.65%, branches 86.01%, functions 90.21% (2026-09-20: 94.99, 86.45, 93.12). Lowest by branch: `UsersApi` 44%, `ClusterStatusRouter` 60%, `ClusterAcquisitionApi` 67% (functions 14%), `hlsWalk` 70%, `books` 71%.

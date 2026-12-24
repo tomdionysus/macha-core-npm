@@ -309,6 +309,13 @@ export const MEDIA_THROUGHPUT_MAX_AGE_MS = 10 * 60_000;
 const LATENCY_RANK_MIN_ABSOLUTE_MS = 50;
 const LATENCY_RANK_MIN_RELATIVE_DIFFERENCE = 0.4;
 const CAPACITY_RANK_MIN_RELATIVE_DIFFERENCE = 0.4;
+/**
+ * How old a node's reported load may be and still rank it. The health cycle
+ * refreshes it every ten seconds, so an older one means status has stopped
+ * answering or the app was suspended, and the load it describes has gone.
+ * Client policy, a guess.
+ */
+export const CAPACITY_MAX_AGE_MS = 60_000;
 
 /**
  * The measured axes, in the order the ranking cascade consults them. Most
@@ -974,9 +981,12 @@ export class EndpointRegistry {
     if (endpoint) this.bandwidth.record(endpoint.id, bytes, durationMs, kind);
   }
 
-  /** Record a node's self-reported load, from the status call the health cycle already makes. */
-  recordCapacity(endpointIdValue: string, capacity: EndpointCapacity): void {
-    this.capacities.set(endpointIdValue, capacity);
+  /**
+   * Record a node's self-reported load, from the status call the health cycle
+   * already makes. Dated here, since its age is judged by this clock.
+   */
+  recordCapacity(endpointIdValue: string, capacity: Omit<EndpointCapacity, 'observedAt'>): void {
+    this.capacities.set(endpointIdValue, { ...capacity, observedAt: this.now() });
   }
 
   /** The node's last self-reported load, or undefined if it has never answered. */
@@ -1026,9 +1036,12 @@ export class EndpointRegistry {
    */
   sameNodeEndpointIds(endpointIdValue: string): string[] {
     const nodeId = this.endpoints.find((endpoint) => endpoint.id === endpointIdValue)?.nodeId;
-    if (!nodeId) return [endpointIdValue];
-    const ids = this.endpoints.filter((endpoint) => endpoint.nodeId === nodeId).map((endpoint) => endpoint.id);
-    return ids.includes(endpointIdValue) ? ids : [endpointIdValue, ...ids];
+    return nodeId ? this.nodeEndpointIds(nodeId) : [endpointIdValue];
+  }
+
+  /** Every endpoint known to reach this node, in the registry's order. */
+  nodeEndpointIds(nodeId: string): string[] {
+    return this.endpoints.filter((endpoint) => endpoint.nodeId === nodeId).map((endpoint) => endpoint.id);
   }
 
   /**
@@ -1050,8 +1063,8 @@ export class EndpointRegistry {
     return best;
   }
 
-  recordPlaybackBudgets(endpointIdValue: string, budgets: EndpointPlaybackBudgets): void {
-    this.playbackBudgetsById.set(endpointIdValue, budgets);
+  recordPlaybackBudgets(endpointIdValue: string, budgets: Omit<EndpointPlaybackBudgets, 'observedAt'>): void {
+    this.playbackBudgetsById.set(endpointIdValue, { ...budgets, observedAt: this.now() });
   }
 
   /**
@@ -1256,6 +1269,7 @@ export class EndpointRegistry {
   private loadPerCore(endpointIdValue: string): number | undefined {
     const capacity = this.capacities.get(endpointIdValue);
     if (!capacity?.cores || capacity.cores <= 0) return undefined;
+    if (this.now() - capacity.observedAt > CAPACITY_MAX_AGE_MS) return undefined;
     if (capacity.load1 !== undefined) return capacity.load1 / capacity.cores;
     if (capacity.cpuPercent !== undefined) return capacity.cpuPercent / 100 / capacity.cores;
     return undefined;

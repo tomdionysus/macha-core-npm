@@ -107,7 +107,6 @@ describe('ClusterPlaybackResolver', () => {
     registry.recordPlaybackBudgets('http://b', {
       startupTimeoutMs: 15_000,
       segmentTimeoutMs: 6_000,
-      observedAt: 1,
     });
     const resolver = new ClusterPlaybackResolver(registry);
 
@@ -1596,7 +1595,7 @@ describe('starting without blocking where a node states it can (server 0.69.0)',
       .mockResolvedValueOnce(new Response(JSON.stringify(ready), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://b']));
-    registry.recordPlaybackBudgets('http://b', { startupTimeoutMs: 15_000, startupNoProgressMs: 15_000, startWaitMaxMs: 25_000, observedAt: 1 });
+    registry.recordPlaybackBudgets('http://b', { startupTimeoutMs: 15_000, startupNoProgressMs: 15_000, startWaitMaxMs: 25_000 });
     const stages: string[] = [];
     const session = await new ClusterPlaybackResolver(registry).resolve(media, capabilities, 0, { mode: 'transcode' }, {
       onStartProgress: (progress) => stages.push(progress.stage),
@@ -1610,7 +1609,7 @@ describe('starting without blocking where a node states it can (server 0.69.0)',
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(wireSession('s-block')), { status: 201, headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://b']));
-    registry.recordPlaybackBudgets('http://b', { startupTimeoutMs: 15_000, observedAt: 1 });
+    registry.recordPlaybackBudgets('http://b', { startupTimeoutMs: 15_000 });
     await new ClusterPlaybackResolver(registry).resolve(media, capabilities, 0, { mode: 'transcode' });
     expect((fetchMock.mock.calls[0] as [string])[0]).not.toContain('start=async');
   });
