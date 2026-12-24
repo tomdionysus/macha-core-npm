@@ -479,3 +479,30 @@ describe('ClusterCatalogueApi book conversion (server 0.92.1)', () => {
     expect(await api.conversion({ mediaId: 'macha:book', format: 'epub' })).toMatchObject({ endpointId: 'http://b' });
   });
 });
+
+describe('a caller that leaves a shared keyframe read', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is let go at once, while the read goes on for the others and the cache', async () => {
+    let answer!: (response: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ClusterCatalogueApi(new EndpointRegistry(bootstrapEndpoints(['http://a'])));
+    const controller = new AbortController();
+    const leaves = api.keyframes('macha:one', controller.signal);
+    const stays = api.keyframes('macha:one');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    controller.abort();
+    const left = await Promise.race([
+      leaves.then(() => 'answered', (error: Error) => error.name),
+      new Promise((resolve) => { setTimeout(() => resolve('still waiting'), 50); }),
+    ]);
+    expect(left).toBe('AbortError');
+
+    answer(new Response(JSON.stringify({ schema_version: 1, media_id: 'macha:one', size_bytes: 10, duration_ms: 5, streams: [] }), { status: 200 }));
+    await expect(stays).resolves.toMatchObject({ mediaId: 'macha:one', sizeBytes: 10 });
+    await expect(api.keyframes('macha:one')).resolves.toMatchObject({ mediaId: 'macha:one' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

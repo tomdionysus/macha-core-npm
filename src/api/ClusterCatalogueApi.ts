@@ -68,6 +68,15 @@ function listRefusalWeight(error: MachaApiError): number {
   return error.code === CATALOGUE_LISTS_UNSUPPORTED_CODE ? 1 : 0;
 }
 
+/** `shared`, or this caller's abort if that comes first. `shared` itself goes on. */
+function untilAborted<T>(shared: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const leave = () => reject(abortReason(signal));
+    signal.addEventListener('abort', leave, { once: true });
+    shared.then(resolve, reject).finally(() => signal.removeEventListener('abort', leave));
+  });
+}
+
 /** Safe catalogue reads fail over; mutations deliberately execute once. */
 export class ClusterCatalogueApi implements CatalogueApi, CatalogueListApi {
   private readonly apis = new Map<string, MachaCatalogueApi>();
@@ -176,7 +185,7 @@ export class ClusterCatalogueApi implements CatalogueApi, CatalogueListApi {
    * an older file can take seconds while a node builds it. A node that cannot
    * find or read the file passes to the next; a container with no byte index
    * ends the search, and is remembered as such. Concurrent callers share one
-   * request.
+   * request, which goes on for the cache when a caller leaves it.
    */
   keyframes(mediaId: string, signal?: AbortSignal): Promise<KeyframeIndex | undefined> {
     if (signal?.aborted) return Promise.reject(abortReason(signal));
@@ -194,7 +203,7 @@ export class ClusterCatalogueApi implements CatalogueApi, CatalogueListApi {
         .finally(() => this.keyframeRequests.delete(mediaId));
       this.keyframeRequests.set(mediaId, request);
     }
-    return request;
+    return signal ? untilAborted(request, signal) : request;
   }
 
   artwork(id: string, signal?: AbortSignal): Promise<Blob> {

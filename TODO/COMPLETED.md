@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A caller that leaves a keyframe read is let go (2026-12-24)
+
+`ClusterCatalogueApi.keyframes` shares one request between callers and looked at a caller's signal only on entry, so one that left waited until the node answered or timed out. It now gets its abort at once; the request goes on for the others and for the cache. One new test, seen red first. Gate: 1902 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## A success that is not the node's is a failure (2026-12-24)
 
 Four calls read a 200 that was not JSON (a proxy or sign-in page), or a body that broke off, as an answer: playback facts said the item had no files, the server status said playback was available, the cluster status gave `undefined`, and signing out reported done though no node had revoked anything. Each now fails, so the next node is asked. Facts also refuse an envelope with no `media`, which the server never sends (`docs/streaming.md`: when no file can be reported the request fails), drop a malformed entry or stream, and treat a gateway's own failure as an unreachable server. A sign-out counts on a 204, which is what the node sends (`session_api.cpp`), or on a JSON success.
