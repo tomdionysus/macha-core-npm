@@ -8,6 +8,12 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A proxy's 5xx in the health cycle (2026-12-24)
+
+The health cycle counted any HTTP answer as the cluster answering, so with every node gone behind a proxy the outage was never reported, and one already reported was cleared. A probe answered 5xx now reads the body, inside the request's own deadline, and applies `isGatewayConnectionFailure`: 502 and 504, or a 500 or 503 with no JSON, are no answer from Macha. A node's own 503 while starting is always JSON (`health_response` in the server, read 2026-12-24) and still counts as an answer. Either way the node is charged a failed probe, as before.
+
+7 new tests: 6 seen red first, the starting node green before and after. The deadline was then broken once, and its test failed. Three older fakes gave a node's 503 no body, which no node sends; corrected. Gate: 1796 tests in 95 files, type check, no-DOM check and build. Fakes only.
+
 ## A node's load and deadlines, for every address it has (2026-12-24)
 
 Two register entries in the cluster code, both real.

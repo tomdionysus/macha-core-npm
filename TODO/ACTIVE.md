@@ -32,7 +32,7 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from the node load commit (2026-12-24, `dist:hash` `a3223d0413d2`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend the two standby mends, and load and deadlines kept for every address of a node. No device has a build with these.
+`dist` is built from the proxy probe commit (2026-12-24, `dist:hash` `80c399a09325`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend the two standby mends, and load and deadlines kept for every address of a node. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
@@ -220,10 +220,9 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
   - Settled, nothing to do: a catalogue that is not ready no longer cools the node (`catalogue_unavailable` is uncharged, `83c53e9`); the health probe does not rely on `no-store` (its URL is unique); `dolby_vision_profile: 0` never arrives, as the server sends the field only when it is not zero (`playback.cpp:645`, and its `streaming.md`). The 8 s transcode standby window is deliberate, with its reason at the constant, so the web's note that core "has to widen" it is out of date.
   - Still there: `ARTWORK_ENDPOINT_TIMEOUT_MS` equals the inner request timeout; `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.
   - Read, real, not mended (2026-12-24, by reading only; no test yet):
-    1. `probeKnownEndpoints` counts any HTTP answer as reachable, so a proxy's bodiless 502, 503 or 504 on every node still reports the cluster reachable. The probe does not read the body, which `isGatewayConnectionFailure` needs to tell a proxy's 503 from Macha's.
-    2. With every endpoint cooling, the sticky one is walked first however long its cooldown (`absoluteKey`). Only failed probes can leave it so, as a failed request clears the preference.
-    3. `normalizeUrl` (`configuration.ts:262`, exported) and `normalizeBaseUrl` (`httpCompat.ts:103`) are the same code. Delete one.
-    4. `checkEndpointConfiguration` asks the bare health URL with `no-store` alone, so a cache on the path could answer for a dead node. Whether the server marks that answer uncacheable is not checked.
+    1. With every endpoint cooling, the sticky one is walked first however long its cooldown (`absoluteKey`). Only failed probes can leave it so, as a failed request clears the preference.
+    2. `normalizeUrl` (`configuration.ts:262`, exported) and `normalizeBaseUrl` (`httpCompat.ts:103`) are the same code. Delete one.
+    3. `checkEndpointConfiguration` asks the bare health URL with `no-store` alone, so a cache on the path could answer for a dead node. Whether the server marks that answer uncacheable is not checked.
   - Read, to be judged: a failed probe cools a node for 0.5 s and the next probe is 10 s away, so it is ready again long before it is asked. `lapsed` now covers a node that goes on failing.
   - Not yet read: abort signals on the acquisition and manage calls; `no-store` alone in `MachaManageApi.ts`; the `macha-client-bandwidth:` key. The other hyphenated keys have moved, with the old names adopted on read (`configuration.ts:11`).
   - Coverage measured 2026-12-24 on 1739 passing tests: statements 91.65%, branches 86.01%, functions 90.21% (2026-09-20: 94.99, 86.45, 93.12). Lowest by branch: `UsersApi` 44%, `ClusterStatusRouter` 60%, `ClusterAcquisitionApi` 67% (functions 14%), `hlsWalk` 70%, `books` 71%.

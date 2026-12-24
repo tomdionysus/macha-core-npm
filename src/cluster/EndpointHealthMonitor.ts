@@ -1,8 +1,8 @@
-import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders } from '../api/httpCompat.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, readResponseBody } from '../api/httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from '../api/SessionManager.js';
 import { MachaClusterStatusApi, type ClusterStatusApi } from '../api/ClusterStatusApi.js';
 import { type EndpointRegistry, type MachaEndpoint } from './EndpointRegistry.js';
-import { reportClusterReachable, reportClusterUnreachable } from '../api/serverConnection.js';
+import { isGatewayConnectionFailure, reportClusterReachable, reportClusterUnreachable } from '../api/serverConnection.js';
 import type { MachaClientConfiguration } from '../runtime/configuration.js';
 import { LIVENESS_PATH } from '../api/serverConnection.js';
 
@@ -36,7 +36,8 @@ const log = createClientLogger('cluster.health');
  *   in trouble.
  * - `answered`: anything else. Reached, and nothing learned: a proxy, a
  *   gateway, an address that is not Macha at all.
- * - `unreachable`: no HTTP answer of any kind.
+ * - `unreachable`: no answer from Macha: none at all, or a gateway's own 5xx
+ *   for a node behind it that is gone (`isGatewayConnectionFailure`).
  */
 interface ProbeResult {
   status: 'healthy' | 'unhealthy' | 'absent' | 'answered' | 'unreachable';
@@ -105,14 +106,23 @@ function cacheBustedProbeUrl(baseUrl: string, path: string): string {
 async function probePath(baseUrl: string, path: string, auth: AuthenticatedFetch): Promise<ProbeResult> {
   const url = cacheBustedProbeUrl(baseUrl, path);
   const startedAt = machaHost().now();
+  let gatewayFailure = false;
   try {
     const response = await fetchWithTimeout(
-      (url, init) => auth.fetch(url, init),
+      async (url, init) => {
+        const answer = await auth.fetch(url, init);
+        // Read in here so that the deadline covers the body too.
+        if (answer.status >= 500) {
+          gatewayFailure = isGatewayConnectionFailure(answer, (await readResponseBody(answer)).wasJson);
+        }
+        return answer;
+      },
       url,
       { method: 'GET', headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }), cache: 'no-store' },
       DEFAULT_REQUEST_TIMEOUT_MS,
     );
     if (response.ok) return { status: 'healthy', latencyMs: machaHost().now() - startedAt };
+    if (gatewayFailure) return { status: 'unreachable' };
     if (response.status >= 500) return { status: 'unhealthy' };
     // 404 is a build without the route. 401 and 403 are a build that has it
     // and insists on a credential for it. Both mean the same thing to a

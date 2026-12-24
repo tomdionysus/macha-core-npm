@@ -3,6 +3,7 @@ import { bootstrapEndpoints, EndpointRegistry, seedEndpoints } from './EndpointR
 import { discoverClusterEndpoints, EndpointHealthMonitor, persistConfirmedEndpoints, probeKnownEndpoints, identifyUnclaimedEndpoints} from './EndpointHealthMonitor.js';
 import { MachaClientConfiguration } from '../runtime/configuration.js';
 import { configureMachaHost, memoryStorage, resetMachaHost } from '../runtime/host.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS } from '../api/httpCompat.js';
 import { fixedBearerToken } from '../api/SessionManager.js';
 import { clearClientDiagnostics, clientDiagnosticsSnapshot, configureClientDiagnostics } from '../diagnostics/ClientLog.js';
 import type { ClusterNodeStatus, ClusterStatusApi, ClusterStatusSnapshot } from '../api/ClusterStatusApi.js';
@@ -30,6 +31,9 @@ function fakeClusterStatusApi(nodes: readonly ClusterNodeStatus[]): ClusterStatu
     checkConnectivity: async () => { throw new Error('not implemented'); },
   };
 }
+
+/** A node's own answer while it starts (Macha's `health_response`): always JSON. */
+const startingNode = () => new Response('{"service":"macha","status":"starting","version":"0.97.3"}', { status: 503 });
 
 describe('API endpoint health probes', () => {
   beforeEach(() => {
@@ -158,9 +162,7 @@ describe('API endpoint health probes', () => {
 
   it('records a reachable/known summary to bounded diagnostics each cycle', async () => {
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
-    const fetchImpl = vi.fn(async (url: string | URL | Request) => new Response(null, {
-      status: String(url).startsWith('http://a/') ? 200 : 503,
-    })) as unknown as typeof fetch;
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => String(url).startsWith('http://a/') ? new Response(null, { status: 200 }) : startingNode()) as unknown as typeof fetch;
 
     await probeKnownEndpoints(registry, fixedBearerToken(undefined, fetchImpl), new AbortController().signal);
 
@@ -171,9 +173,7 @@ describe('API endpoint health probes', () => {
   it('tries every known endpoint and records usable API health', async () => {
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
     registry.recordSuccess('http://a');
-    const fetchSpy = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => new Response(null, {
-      status: String(url).startsWith('http://a/') ? 200 : 503,
-    }));
+    const fetchSpy = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => String(url).startsWith('http://a/') ? new Response(null, { status: 200 }) : startingNode());
     const fetchImpl = fetchSpy as unknown as typeof fetch;
 
     await expect(probeKnownEndpoints(registry, fixedBearerToken('secret', fetchImpl), new AbortController().signal)).resolves.toBe(2);
@@ -302,9 +302,7 @@ describe('API endpoint health probes', () => {
     let now = 1_000;
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']), () => now);
     registry.recordSuccess('http://a');
-    const fetchImpl = vi.fn(async (url: string | URL | Request) => new Response(null, {
-      status: String(url).startsWith('http://a/') ? 503 : 200,
-    })) as unknown as typeof fetch;
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => String(url).startsWith('http://a/') ? startingNode() : new Response(null, { status: 200 })) as unknown as typeof fetch;
 
     await probeKnownEndpoints(registry, fixedBearerToken(undefined, fetchImpl), new AbortController().signal);
     // Still cooling down from the probe failure: a ready alternative sorts first.
@@ -336,12 +334,55 @@ describe('API endpoint health probes', () => {
   it('does not record latency for a reachable-but-non-ok response', async () => {
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a']));
     const recordLatencySpy = vi.spyOn(registry, 'recordLatency');
-    const fetchImpl = vi.fn(async () => new Response(null, { status: 503 })) as unknown as typeof fetch;
+    const fetchImpl = vi.fn(async () => startingNode()) as unknown as typeof fetch;
 
     await probeKnownEndpoints(registry, fixedBearerToken(undefined, fetchImpl), new AbortController().signal);
 
     expect(recordLatencySpy).not.toHaveBeenCalled();
     expect(registry.latencyMs('http://a')).toBeUndefined();
+  });
+
+  describe('a 5xx from something in front of the node', () => {
+    const probe = async (fetchImpl: () => Promise<Response>) => {
+      const registry = new EndpointRegistry(bootstrapEndpoints(['http://a']));
+      const reachable = await probeKnownEndpoints(
+        registry, fixedBearerToken(undefined, fetchImpl as unknown as typeof fetch), new AbortController().signal,
+      );
+      return { reachable, failures: registry.snapshot()[0]!.health.consecutiveFailures };
+    };
+
+    it.each([
+      ['502, whatever its body', 502, '{"message":"Bad Gateway"}'],
+      ['504, whatever its body', 504, '{}'],
+      ['503 with a page', 503, '<html>503 Service Unavailable</html>'],
+      ['503 with nothing', 503, ''],
+      ['500 with a page', 500, '<html></html>'],
+    ])('is not the cluster answering: %s', async (_name, status, body) => {
+      expect(await probe(async () => new Response(body, { status }))).toEqual({ reachable: 0, failures: 1 });
+    });
+
+    it('tells it from a node that says it is still starting', async () => {
+      expect(await probe(async () => startingNode()))
+        .toEqual({ reachable: 1, failures: 1 });
+    });
+
+    it('does not wait past the deadline for a body that never ends', async () => {
+      vi.useFakeTimers();
+      try {
+        const registry = new EndpointRegistry(bootstrapEndpoints(['http://a']));
+        const fetchImpl = async (_url: unknown, init?: RequestInit) => new Response(new ReadableStream({
+          start(controller) { init!.signal!.addEventListener('abort', () => controller.error(new Error('aborted'))); },
+        }), { status: 503 });
+        const done = probeKnownEndpoints(
+          registry, fixedBearerToken(undefined, fetchImpl as unknown as typeof fetch), new AbortController().signal,
+        );
+        await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+        expect(vi.getTimerCount()).toBe(0);
+        await expect(done).resolves.toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('never attaches lifecycle cancellation to status HTTP requests', async () => {
