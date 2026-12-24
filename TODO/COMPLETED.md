@@ -8,6 +8,15 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## `look_ahead_ms` after a node's reload: no fix wanted in core (checked 2026-12-24, nothing changed)
+
+The archive proposed keeping the old `lookAheadMs` across a same-generation PATCH, because a running generation's gate is fixed when it is made while the node reports its live configuration. But core's one use of the figure is `leadTimeMs`, which times a replacement: a new generation, made from the live configuration. The live figure is the right one there, and the proposed fix would have kept a stale one. That a node misreports its running generation is the server's.
+
+## Two archived ideas dropped (decided 2026-12-24, nothing changed)
+
+- **Naming a forgotten `recordTransferByUrl` in the throughput warning.** The warning is given once, at the first ranking that falls to configuration order, which is before any transfer could have been recorded. It cannot tell a host that forgot from one that has just started. Its docblock already states the duty.
+- **Probing a standby before promoting it.** From server 0.97.0 a reclaimed pipeline restarts on a fragment request instead of answering 404 (nodes run 0.97.3). The probe would only foretell a cold start, and the alternative, a new session, is a cold start too. Read, not measured.
+
 ## The player contract: a player for each request (2026-12-24)
 
 Tom ruled on 2026-12-22 that the phone adopts `PlaybackCoordinator`; the shape was agreed with it on 2026-12-24.

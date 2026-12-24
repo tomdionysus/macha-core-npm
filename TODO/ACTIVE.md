@@ -10,12 +10,12 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **The lead for a reaped source's replacement now has an estimate behind it** (2026-12-24): the time a create took on that node, recorded in `createOn`. Fakes only, never watched live. It leaves out carrying the first fragments, so it is short for a move to a node on a slow link: on 2026-09-23 such a figure gave 9.2 s where the race needed 14 to 20 s. A host's own `leadMs` still wins. A same-node replacement is not a cold link, so it should do better there; that is to be shown.
 
-**The player contract is built** (2026-12-24, `COMPLETED.md`), on `develop`, not in `dist`. The phone has two engines to put behind it; nothing real has run on it yet. Web and Android TV will not compile against it until each renames `createPlayer()` to `playerFor(media)`, keeps its player instead of making one per call, destroys it itself, and passes the media to `prepare`.
+**The player contract is built** (2026-12-24, `COMPLETED.md`), on `develop`, not in `dist`. The phone has two engines to put behind it; nothing real has run on it yet. Web, Android TV and Tizen TV (`TizenPlatform.ts:117`) will not compile against it until each renames `createPlayer()` to `playerFor(media)`, keeps its player instead of making one per call, destroys it itself, and passes the media to `prepare`.
 
 Next, in order:
 1. Rebuild `dist` once Tizen TV says no bundle is being built through the link, then `dist:check`. Tell web and Android TV of the contract when their sessions start.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Next to check: `look_ahead_ms`, throughput, probing a standby.
+3. The rest of *Core to build or settle*, dropping what the code already does. Next: music library state, whose shape is to be agreed with the phone before a test is written.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -206,10 +206,6 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **Reading positions are local only**, until the server's per-user media state (`/api/v1/users/me/media/{id}`) lands. A stored `itemId` may name a book whose id changed on a rescan; `mediaId` stays good.
 - **A change made mid-play other than a mode switch** (audio track, height, container, or core's own change) is asked for at the position when the request leaves, while the viewer plays on. The mode switch that was measured (11.5 s) no longer has the fault: core pauses at the press until the new source presents (`3d81053`). Read in `drainMutations`, not measured for the others. Whether they should pause too is Tom's: his ruling of 2026-10-07 was about modes. *(archive)*
 - **Whether to remember that a node substituted a transcode for a remux.** Core reports it (`modeHonoured`, since 0.18.0) and asks for the remux again at each recovery. Remembering would pin one node's view of one title, so it is not built without deciding that. *(archive)*
-- **`look_ahead_ms` can describe a gate the running generation will not honour.** One narrow fix is core's; the rest is the server's. *(archive)*
-- **Throughput:** the axis may rarely rank, because two samples are needed and the health cycle produces none; forgetting `recordTransferByUrl` is invisible, and core could say so in the abstention reason. *(archive)*
-- **Probe a standby before promoting it**: `engine_running` and `segments_ready` are absent when the engine was reclaimed. *(archive)* Server 0.97.0 restarts a reclaimed pipeline on a fragment request instead of answering 404, so a promotion onto one costs a cold start rather than a failure; 0.97.x is now live, so whether the probe still earns its request can be rechecked.
-- **The `Platform`/`Player` contract**: see *Resume here*.
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **Artwork**: two residues and a documented gap. *(archive)*
 - **Music library state moves into core**: favourites, play counts and recently played, from the phone. Approved, not started. *(archive)*
