@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Next: downloads in core (below). The shape is proposed to the phone; write the tests once it answers.
+3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). In hand: (a) downloads in core (below): the shape went to the phone on 2026-12-24 with four questions (what restarts a queue that stopped for want of a node; whether a background transfer can be found again after the app is killed; passing in file names held under older client ids; anything its screen needs besides). Write the tests once it answers. (b) Meanwhile, checking the low register against the code (below); no code changed yet.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -214,7 +214,11 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
   - One row per record and an index, not one row for all: the phone's single row has no size guard, and past about 2 MB Android cannot read it back.
   - Faults read in the phone's code, not run, to fix and not copy: a record is keyed by the title's first file though the bytes may be another of its files; with no node reachable each queued item fails in turn, so the whole queue ends failed; `cancel` leaves a partial file on some paths until the next start.
   - The phone's old row must be adopted, never dropped: the sweep deletes files no record names, so a lost record is a lost download.
-- **The low-priority register** and the coverage gaps, grouped by area. *(archive: "Low: the register", "Coverage")*
+- **The low-priority register**, being checked against the code (from 2026-12-24; its own text and line numbers are of September). *(archive: "Low: the register", "Coverage")*
+  - Settled, nothing to do: a catalogue that is not ready no longer cools the node (`catalogue_unavailable` is uncharged, `83c53e9`); the health probe does not rely on `no-store` (its URL is unique). The 8 s transcode standby window is deliberate, with its reason at the constant, so the web's note that core "has to widen" it is out of date.
+  - Still there: `MachaPlaybackFactsApi` passes `dolby_vision_profile: 0` through (effect on the chooser not read); `ARTWORK_ENDPOINT_TIMEOUT_MS` equals the inner request timeout; `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.
+  - Not yet read: `degrade()` during a failover; the disposal check after the standby preflight; `reconcileQualityCaps` on `update()`; `snapshot.instruction` going stale on the viewer's own mode change (the web, both TV clients and the phone read an `instruction`); `FakePlayer.setVolume` discarding the level; sticky against cooldown order, the cooldown ladder, and capacity that never expires or is keyed by address; a proxy's bodiless 5xx in `serverConnection.ts`; abort signals on the acquisition and manage calls; `no-store` alone in `connectionConfiguration.ts` and `MachaManageApi.ts`; `normalizeUrl` beside `normalizeBaseUrl`; the hyphenated storage keys (only when something else forces a re-read).
+  - Coverage measured 2026-12-24 on 1739 passing tests: statements 91.65%, branches 86.01%, functions 90.21% (2026-09-20: 94.99, 86.45, 93.12). Lowest by branch: `UsersApi` 44%, `ClusterStatusRouter` 60%, `ClusterAcquisitionApi` 67% (functions 14%), `hlsWalk` 70%, `books` 71%.
 
 ## With the clients
 
