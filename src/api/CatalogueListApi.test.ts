@@ -14,6 +14,11 @@ function refusal(status: number, code: string): Response {
   return response({ status, error: { code, message: code } }, status);
 }
 
+/** The catalogue routes' own refusals; `refusal` is the shape of the reader of pages they share. */
+function flatRefusal(status: number, code: string): Response {
+  return response({ error: code, message: code }, status);
+}
+
 function item(id: string, partial: object = {}) {
   return {
     id, kind: 'track', title: id, sort_title: id, synopsis: '', parent_id: null, year: null, season_number: null,
@@ -115,8 +120,10 @@ describe('sorted catalogue lists, one node', () => {
     expect(asked).toHaveLength(0);
     expect((await api.itemsById(ids)).map(({ id }) => id)).toEqual(ids);
     expect(asked.map((url) => url.searchParams.getAll('ids').length)).toEqual([MAX_CATALOGUE_IDS, 1]);
-    // `ids` with any other parameter is `400 bad_query`.
-    expect(asked.map((url) => [...new Set(url.searchParams.keys())])).toEqual([['ids'], ['ids']]);
+    // Bounded, or a node that ignores `ids` answers its whole catalogue. A
+    // limit under the number of ids, or any other parameter, is refused.
+    expect(asked.map((url) => url.searchParams.get('limit'))).toEqual([String(MAX_CATALOGUE_IDS), '1']);
+    expect(asked.map((url) => [...new Set(url.searchParams.keys())])).toEqual([['ids', 'limit'], ['ids', 'limit']]);
   });
 
   it('reads items it did not ask for as a node that ignored the ids', async () => {
@@ -161,6 +168,8 @@ describe('sorted catalogue lists, the cluster', () => {
     ['too old to sort', () => response({ items: [item('m1')], next_cursor: null })],
     ['refusing the cursor of another ICU version', () => refusal(400, 'stale_cursor')],
     ['too old to read the cursor', () => refusal(400, 'bad_cursor')],
+    ['refusing the cursor, the code not in an object', () => flatRefusal(400, 'stale_cursor')],
+    ['too old to read the cursor, the code not in an object', () => flatRefusal(400, 'bad_cursor')],
   ])('passes over a node %s, uncharged', async (_name, first) => {
     const asked = nodes({ a: first, b: good });
     const { api, failures } = cluster('a', 'b');
@@ -190,7 +199,7 @@ describe('sorted catalogue lists, the cluster', () => {
     nodes({ a: () => refusal(404, 'not_found'), b: () => response({ root: 'r', shards: SHARDS, articles: [] }) });
     await expect(api.shards()).resolves.toMatchObject({ root: 'r' });
 
-    nodes({ a: () => refusal(404, 'not_found'), b: () => refusal(404, 'stale_shard') });
+    nodes({ a: () => refusal(404, 'not_found'), b: () => flatRefusal(404, 'stale_shard') });
     await expect(api.shard('old')).rejects.toMatchObject({ status: 404, code: 'stale_shard' });
     expect(failures).not.toHaveBeenCalled();
   });

@@ -9,9 +9,8 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
 **Core matches the final 0.98.0 list contract** (`0175651`, on `develop`; `../macha/docs/api.md` wins over this file). Tested on fakes only: the contract is built and not released, and nodes run 0.97.3. Left:
-1. Run the cases of `CatalogueListApi.test.ts` against a real node (waits on a node with 0.98.0).
-2. Macha was asked, 2026-12-24, to accept `limit` beside `ids`. If it does, `itemsById` sends it again.
-3. Tell web and Android TV of the articles change as each session starts; Macha was told no web session is known here.
+1. Run the cases of `CatalogueListApi.test.ts` against a real node. Macha will say when one runs 0.98.0.
+2. Tell web and Android TV of the articles change as each session starts; Macha was told no web session is known here.
 
 **Whole lists and Home's pause: core's part is done** (2026-12-23), not released. Lists are mapped and sorted in slices (`3394a34`) and read in pages of 200 (`008a8ec`); A85 timings in `COMPLETED.md`. Home's pause at launch was the phone drawing its rails, not core: it began 1 ms after `home()` resolved. The phone mended it in its `f08c13b` (245-255 ms to 123-129, its figures). The other launch pauses are the phone's too. Its A85 runs a build of its `develop` `01174f5` on `dist` `008a8ec`, which is before `f08c13b`; Tom's S23 is on 0.14.1, with none of this.
 
@@ -138,7 +137,7 @@ The phone found media lists slow and freezing: `MachaMediaApi` lists whole kinds
 The contract:
 - **List:** `GET catalogue/items?type=&sort=title|year|added` (leading `-` for descending) `&title_prefix=&title_from=&limit=&cursor=`, answering `total` and `next_cursor`. `title_from` starts a title-sorted list at a title (the A-Z strip); any other sort is `400 bad_query`. `limit` at most 1000, `title_prefix` 256 bytes.
 - **Children:** `parent`, `author` or `series` narrows a list. `sort=number` is season, disc, episode, track, or a book's index under `series`; it needs `parent` or `series`. No number goes last, a missing disc is disc 1, season 0 is first. Without `sort`: `year` for an artist's children and an author's books, `number` for any other set, `title` elsewhere. An author's books by `year` are coarser than core's order by publication date.
-- **By id:** `GET catalogue/items?ids=a&ids=b`, up to 100 and no other parameter, full entries in the order asked, an unknown id left out.
+- **By id:** `GET catalogue/items?ids=a&ids=b&limit=`, up to 100, full entries in the order asked, an unknown id left out. `limit` may be left out; under the number of ids it is `400 bad_limit`. Any other parameter is `400 bad_query`.
 - **Names:** `ancestors: [{id, kind, title, year}]`, nearest first, at most 4; a book's authors and series as `references: [{id, kind, title}]`. A track's `effective_artwork` already falls back to its album's.
 - **Shards:** `GET catalogue/shards` gives `root`, 64 `{index, id}` (`id` is `null` for a shard that holds nothing) and `articles`, to a `media_viewer`. `GET catalogue/shards/<id>` (SHA-256, immutable) gives entries without availability or artwork URLs, with `added_ns`. A superseded id is `404 stale_shard`: read the list again.
 - **Order:** `sort_title` less a leading article, ICU, numeric; no year goes last both ways; ties by `sort_title`, then id.
@@ -153,7 +152,8 @@ Decided:
 - **Interfaces of their own** (core, 2026-12-22): `CatalogueListApi` and `MachaMediaListApi`, rather than more methods on `CatalogueApi` and `MediaApi`. The clients' typed fakes keep compiling, and a consumer depends only on what it uses.
 - **`stale_cursor` and `bad_cursor` pass to another node first, uncharged** (core, 2026-12-22): in a rolling upgrade another node may still accept the cursor. If none does, the most useful refusal is thrown, stale first.
 - **`catalogueSortFor(key)`** (core, 2026-12-23, asked by Tizen TV): the order to page a list in for a `MediaSortKey`, so no client writes its own map. None for `relevance`.
-- **`ids` goes without a bound** (core, 2026-12-24): the server refuses any other parameter beside it, so a node before 0.98.0 answers its whole catalogue before core sees it is too old. Accepted for a rolling upgrade; Macha asked to allow `limit`.
+- **`ids` goes with `limit` set to their number** (core, 2026-12-24; Macha allowed it the same day): a node before 0.98.0 ignores `ids`, and without a limit would answer its whole catalogue.
+- **Refusals come in two shapes** (Macha, 2026-12-24): `{error: code, message}` from the catalogue routes, `{status, error: {code, message}}` from the page reader they share (`bad_limit`, a malformed cursor). Core reads both, pinned by tests. Macha may make them one, and will say first.
 - **A whole list starts again on `stale_cursor`, at most three times, and keeps an id once** (core, 2026-12-24): lists page by title now, so new articles or a new title can move items between pages.
 - **`recent` is by `added_ns`** (core, 2026-12-24), as the server's `-added`, and by `updated_ns` only where a node does not send it. So a re-catalogued title no longer moves to the top of a whole list.
 - **Open, `sort_title`:** the server and the shard cache sort on it, and core's whole lists on the title shown, so a title with a different `sort_title` can sit elsewhere in a paged list.

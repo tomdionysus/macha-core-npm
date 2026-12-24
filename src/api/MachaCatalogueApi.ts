@@ -241,9 +241,10 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
     const items: CatalogueItem[] = [];
     for (let start = 0; start < ids.length; start += MAX_CATALOGUE_IDS) {
       const batch = ids.slice(start, start + MAX_CATALOGUE_IDS);
-      // Nothing beside the ids, which the server refuses. A node older than
-      // 0.98.0 ignores them, answers its whole catalogue, and is found out below.
-      const params = queryString(batch.map((id) => ['ids', id] as const));
+      // The limit is for a node older than 0.98.0, which ignores the ids: it
+      // answers this many items, not its whole catalogue, and is found out
+      // below. The server refuses a smaller one, and anything else beside ids.
+      const params = queryString([...batch.map((id) => ['ids', id] as const), ['limit', String(batch.length)]]);
       const answered = this.items(await this.getJson<ItemEnvelope>(`/api/v1/catalogue/items?${params}`, signal));
       const asked = new Set(batch);
       if (answered.some(({ id }) => !asked.has(id))) throw listsUnsupported();

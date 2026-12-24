@@ -11,14 +11,16 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 ## Core against the final 0.98.0 list contract (2026-12-24, `0175651` and the commit after it, not released)
 
 Found by reading core against `../macha/docs/api.md`; two of them would have broken on the first 0.98.0 node:
-- Named items went as `ids=a,b` with a `limit`; the server takes `ids=a&ids=b` and refuses any other parameter.
+- Named items went as `ids=a,b` with a `limit`; the server takes `ids=a&ids=b`, and beside it only a `limit` of at least their number (allowed the same day, at core's request).
 - A shard that holds nothing has a `null` id, and core refused the whole shard list for it.
 - Whole lists page by title now: one starts again up to three times on `stale_cursor`, and keeps an id once.
 - `parent`, `author`, `series` and the sort `number` on a page; a child without a number last in `details`; the shard cache by `sort_title`; `recent` by `added_ns` where the node sends it.
 
 The server's PUT ignores fields it does not know and keeps its own `added_ns` (read in its source), so an item sent back whole is safe.
 
-Gate: 1690 tests in 92 files, typecheck, `lint:platform`, build and `dist:check` pass; each new test seen red first. Fakes only: no node serves the contract yet.
+Core reads the code from both shapes of refusal the catalogue routes use; it did already, and tests now pin it.
+
+Gate: 1692 tests in 92 files, typecheck, `lint:platform`, build and `dist:check` pass; each new test seen red first. Fakes only: no node serves the contract yet.
 
 ## Whole lists read in pages (2026-12-23, `008a8ec`, not released)
 
