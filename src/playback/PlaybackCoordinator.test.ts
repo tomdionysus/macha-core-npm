@@ -3,7 +3,7 @@ import { PlaybackSourceError, type Player } from '../platform/Platform.js';
 import type { MediaSummary, PlaybackCapabilities, PlaybackEvent, PlaybackSource } from '../types.js';
 import type { PlaybackPreferences, PlaybackPreferencesUpdate, PlaybackResolver, PlaybackSession, PlaybackStartProgress, PlaybackUpdate } from './PlaybackResolver.js';
 import { FakePlayer } from '../testing/FakePlayer.js';
-import { MOVE_LEAD_MARGIN_MS } from './generationStart.js';
+import { MOVE_LEAD_MARGIN_MS, REPLACEMENT_JOIN_MARGIN_MS } from './generationStart.js';
 import { playbackVersions, versionPreferences, type QualityCeiling } from './playbackVersions.js';
 import { clearClientDiagnostics, clientDiagnosticsSnapshot } from '../diagnostics/ClientLog.js';
 import { endpointFailure, isAccountSessionLimit, playbackFailureCode, playbackFailureStatus } from '../cluster/endpointFailure.js';
@@ -712,6 +712,33 @@ describe('Evidence-triggered Direct Play recovery preparation', () => {
       await coordinator.start();
       await coordinator.moveTo('node-b');
       expect(api.prepareOn.mock.calls[0]?.[4]).toBe(590_000);
+      await coordinator.close();
+    });
+
+    // Paused, the old picture never plays up to the new start, so any lead is
+    // a skip forward.
+    it('asks for no lead while the viewer is paused, whatever it is told', async () => {
+      const { player, api, coordinator } = leading({ holds: true, estimate: 12_300, positionMs: 100_000 });
+      await coordinator.start();
+      coordinator.setPaused(true);
+      await coordinator.moveTo('node-b', { leadMs: 20_000 });
+      expect(api.prepareOn.mock.calls[0]?.[4]).toBe(100_000);
+      expect(player.playCalls.at(-1)).toMatchObject({ positionMs: 0, startPaused: true });
+      await coordinator.close();
+    });
+
+    it('asks again at the viewer where they paused while a led one was being made', async () => {
+      const { player, api, coordinator } = leading({ holds: true, estimate: 12_300, positionMs: 100_000 });
+      await coordinator.start();
+      const made = deferred<PlaybackSession>();
+      api.prepareOn = vi.fn(() => made.promise);
+      const moving = coordinator.moveTo('node-b');
+      await vi.waitFor(() => expect(api.prepareOn).toHaveBeenCalledTimes(1));
+      coordinator.setPaused(true);
+      made.resolve(session({ sessionId: 'moved', mode: 'transcode', mediaId: 'macha:one', seekMs: 117_300, seekOffsetMs: 0, endpoint: { id: 'node-b', baseUrl: 'http://b' } }));
+      await moving;
+      await vi.waitFor(() => expect(api.update.mock.calls[0]?.slice(0, 2)).toMatchObject(['moved', { seekMs: 100_000 }]));
+      expect(player.playCalls.every(({ positionMs }) => positionMs >= 0)).toBe(true);
       await coordinator.close();
     });
   });
@@ -2609,6 +2636,97 @@ describe('replacing a reaped source without making the viewer wait', () => {
 
     expect(api.regenerate.mock.calls[0][3]).toBe(240_000);
     await coordinator.close();
+  });
+
+  describe('asked for ahead of the viewer, who has buffer left to reach it', () => {
+    // Built with up to 26 s of cover left, a generation starting at the viewer
+    // has all of that to encode before they can join it. Measured at 1.49x
+    // realtime, that takes longer than the cover lasts.
+    async function reaped(options: { holds?: boolean; estimate?: number }) {
+      const player = new FakePlayer();
+      player.holdsThroughLead = options.holds ?? true;
+      const api = reapedResolver(onNodeA(), replacement());
+      api.startCostEstimate = vi.fn(() => options.estimate);
+      api.regenerate = vi.fn(async (_dead: PlaybackSession, _media: MediaSummary, _caps: PlaybackCapabilities, seekMs: number) => (
+        { ...replacement(), seekMs, seekOffsetMs: 0 }));
+      const coordinator = new PlaybackCoordinator({
+        media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0,
+      });
+      await coordinator.start();
+      player.emit(playing(ampleRunway));
+      player.degrade(notFound());
+      await vi.waitFor(() => expect(api.sessionAlive).toHaveBeenCalled());
+      await flush();
+      expect(api.regenerate).not.toHaveBeenCalled();
+      return { player, api, coordinator };
+    }
+    const askedAt = async (api: any): Promise<number> => {
+      await vi.waitFor(() => expect(api.regenerate).toHaveBeenCalledTimes(1));
+      return api.regenerate.mock.calls[0][3];
+    };
+
+    it('starts it where they will be once the node is ready, and hands the player the viewer before the start', async () => {
+      const { player, api, coordinator } = await reaped({ estimate: 8_000 });
+      player.emit(playing(spentRunway, { positionMs: 240_000 }));
+      const lead = 8_000 + MOVE_LEAD_MARGIN_MS;
+      expect(await askedAt(api)).toBe(240_000 + lead);
+      expect(api.startCostEstimate).toHaveBeenCalledWith('node-a', expect.objectContaining({ sessionId: 's1' }));
+      await vi.waitFor(() => expect(player.playCalls).toHaveLength(2));
+      expect(player.playCalls.at(-1)).toMatchObject({ positionMs: -lead, transition: 'continue' });
+      expect(api.update).not.toHaveBeenCalled();
+      await coordinator.close();
+    });
+
+    it('never starts it past what the dead source has buffered, since nothing more will come', async () => {
+      const { player, api, coordinator } = await reaped({ estimate: 60_000 });
+      player.emit(playing(spentRunway, { positionMs: 240_000 }));
+      const asked = await askedAt(api);
+      const last = 240_000 + spentRunway - REPLACEMENT_JOIN_MARGIN_MS;
+      expect(asked).toBeLessThanOrEqual(last);
+      // The runway ages with the clock between the report and the build.
+      expect(asked).toBeGreaterThan(last - 2_000);
+      await coordinator.close();
+    });
+
+    it.each([
+      ['the player cannot hold', { holds: false, estimate: 8_000 }, spentRunway, 240_000],
+      ['the start cost is not known', {}, spentRunway, 240_000],
+      ['the lead would pass the end of the title', { estimate: 8_000 }, spentRunway, 590_000],
+      ['the buffer is all but gone', { estimate: 8_000 }, 1_000, 240_000],
+    ])('starts it at the viewer where %s', async (_why, options, runway, positionMs) => {
+      const { player, api, coordinator } = await reaped(options);
+      player.emit(playing(runway, { positionMs }));
+      expect(await askedAt(api)).toBe(positionMs);
+      await coordinator.close();
+    });
+
+    it('starts it at the viewer while they are paused, who will not play up to a later start', async () => {
+      const { player, api, coordinator } = await reaped({ estimate: 8_000 });
+      coordinator.setPaused(true);
+      player.emit(playing(spentRunway, { positionMs: 240_000, paused: true }));
+      expect(await askedAt(api)).toBe(240_000);
+      await coordinator.close();
+    });
+
+    it('starts it at a seek target exactly, the buffer being for the place left', async () => {
+      const { api, coordinator } = await reaped({ estimate: 8_000 });
+      coordinator.seek(300_000);
+      expect(await askedAt(api)).toBe(300_000);
+      await coordinator.close();
+    });
+
+    it('does not hold a viewer who sought back while it was being made', async () => {
+      const { player, api, coordinator } = await reaped({ estimate: 8_000 });
+      const made = deferred<PlaybackSession>();
+      api.regenerate = vi.fn(() => made.promise);
+      player.emit(playing(spentRunway, { positionMs: 240_000 }));
+      const asked = await askedAt(api);
+      coordinator.seek(100_000);
+      made.resolve({ ...replacement(), seekMs: asked, seekOffsetMs: 0 });
+      await vi.waitFor(() => expect(api.update.mock.calls[0]?.slice(0, 2)).toMatchObject(['s2', { seekMs: 100_000 }]));
+      expect(player.playCalls.every(({ positionMs }) => positionMs >= 0)).toBe(true);
+      await coordinator.close();
+    });
   });
 
   it('costs the node nothing when the viewer leaves first', async () => {

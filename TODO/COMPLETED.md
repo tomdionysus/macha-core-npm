@@ -8,6 +8,16 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A reaped source's replacement starts ahead of the viewer (2026-12-24, on `develop`, not released)
+
+It was asked for at the viewer's position with up to 26 s of buffer left, so the node had all of that to encode before the viewer could join. It is now asked for ahead, by the lead a move to that node would get, for a player with `holdsThroughLead` only, and never past the buffer left less 2 s. No lead for a seek, without an estimate, in direct play or past the title's end. If the viewer moves while it is being made, they are not held for it.
+
+Found on the way, in moves too: a paused viewer was given a lead, and since the old picture never plays up to the new start, that was a skip forward of the whole lead. No lead is given while paused, and one who pauses while it is being made is asked for again at their own position.
+
+The web's hold was read (`leadJoinStep` in its `WebPlatform.ts`): it cuts to the new start if the old picture stalls, which `writing-a-player.md` now asks of every such host.
+
+Eleven tests: five red before the code, and four guards on what must not change shown red by breaking each rule in a copy; the other two (no hold, no estimate) rest on the rule moves already have. Gate: 1708 tests in 92 files, typecheck, `lint:platform`; build and `dist:check` in a copy, as the phone was building through the link. Fakes only; no lead has been watched live on this path.
+
 ## The fake catalogue answers any kind (2026-12-24, on `develop`, not released)
 
 `new FakeCatalogueLists(count, kinds)`: `count` titles of each kind given, films alone by default, so the phone can measure TV and Music at 50,000. Ids are now `<kind>-<position>`. It still has no sets (`parent`, `author`, `series`).

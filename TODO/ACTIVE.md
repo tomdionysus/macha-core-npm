@@ -8,11 +8,11 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**In progress: a lead for the replacement of a reaped source** (core; nothing blocks it, no code written). Under *Core to build or settle*, "The replacement is built at the viewer's position": the design and its open question are there. Tests first, in `PlaybackCoordinator.test.ts` beside "creates it at the position it will be used".
+**The replacement of a reaped source is asked for ahead of the viewer** (2026-12-24, on `develop`; see `COMPLETED.md`). Fakes only. Left: watch one live in the web client, when its session starts and a node reaps a session mid-play; and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
 
 **Core matches the final 0.98.0 list contract** (`0175651`, `391a14b`, `310687a`, on `develop`; `../macha/docs/api.md` wins over this file). Tested on fakes only: the contract is built and not released, and nodes run 0.97.3. Left:
 1. Run the cases of `CatalogueListApi.test.ts` against a real node. Macha will say when one runs 0.98.0.
-2. Tell web and Android TV of the articles change as each session starts; Macha was told no web session is known here. Tell them of `orderedTitle` too, and ask web the question in the lead entry.
+2. Tell web and Android TV of the articles change as each session starts; Macha was told no web session is known here. Tell them of `orderedTitle` too.
 
 **Whole lists and Home's pause: core's part is done** (2026-12-23), not released. Lists are mapped and sorted in slices (`3394a34`) and read in pages of 200 (`008a8ec`); A85 timings in `COMPLETED.md`. Home's pause at launch was the phone drawing its rails, not core: it began 1 ms after `home()` resolved. The phone mended it in its `f08c13b` (245-255 ms to 123-129, its figures). The other launch pauses are the phone's too. Its A85 runs a build of its `develop` `01174f5` on `dist` `008a8ec`, which is before `f08c13b`; Tom's S23 is on 0.14.1, with none of this.
 
@@ -23,11 +23,13 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is current with `develop`. Tell the phone and Tizen TV before a rebuild: it lands under whatever bundle is being built through the link.
+`dist` is built from `ead6523`, before the replacement's lead: the phone was building an APK through the link. Rebuild it when the phone says it is done. Tell the phone and Tizen TV before a rebuild: it lands under whatever bundle is being built through the link.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 Decisions, with reasons:
+- A replacement's lead never passes the buffer left less `REPLACEMENT_JOIN_MARGIN_MS` (2 s, a guess): a dead source fetches nothing, so a later start would never be reached. A lead cut short this way still gives the node most of its start time.
+- No lead for a paused viewer, whoever asks, a host's own `leadMs` included: the old picture never plays up to the new start, so it is a skip forward. One who pauses while it is being made is asked for again at their own position.
 - `WHOLE_LIST_PAGE` stays 200, from the A85's timings: 100 makes the longest task little shorter and tracks half as slow again; 500 makes tracks about 1 to 1.5 s quicker and the task about 10 ms longer, and Tom's ruling puts the thread first.
 - Whole lists are paged in `MachaCatalogueApi`, not sliced after the parse: the parse is one task whatever follows it, and on tracks it alone is 80 ms. Lists under a parent, author or series stay one call, being short.
 - `MachaMediaApi` requires its `TimeSlices`, second, with no default: a default would be a second budget nobody sees, and a client that forgot it would freeze quietly.
@@ -187,12 +189,6 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 
 - **Reading positions are local only**, until the server's per-user media state (`/api/v1/users/me/media/{id}`) lands. A stored `itemId` may name a book whose id changed on a rescan; `mediaId` stays good.
 - **A change made mid-play other than a mode switch** (audio track, height, container, or core's own change) is asked for at the position when the request leaves, while the viewer plays on. The mode switch that was measured (11.5 s) no longer has the fault: core pauses at the press until the new source presents (`3d81053`). Read in `drainMutations`, not measured for the others. Whether they should pause too is Tom's: his ruling of 2026-10-07 was about modes. *(archive)*
-- **The replacement is built at the viewer's position, not the arrival point.** `buildReplacement` starts it with up to 26 s of runway left, so the node has that much to encode before the viewer can join; `REPLACEMENT_LEAD_TIME_MS`'s docblock says otherwise. Design, reusing what `moveTo` does:
-  - Ask for the viewer's position plus a lead: `startCostEstimate` for the same node plus `MOVE_LEAD_MARGIN_MS`. Only for a player with `holdsThroughLead` (the web's managed HLS alone, by its record), and none without an estimate, in direct play, or past the title's end. Everyone else keeps today's behaviour.
-  - Never more than the runway, less a margin: the dead source can fetch nothing, so the old picture must reach the join on what it has buffered.
-  - None when the build is for a seek (the buffer measured belongs to the place left), and `ahead` on activation only if `positionRevision` has not moved, or a viewer who sought back meanwhile would be held until they caught up.
-  - `lastRegenerationPositionMs` goes on comparing the viewer's position, not the led one.
-  - **Open, for the web:** `writing-a-player.md` promises the outgoing source is still *fetching* during a hold, and a reaped one is not. What does its hold do if the old picture stalls just short of the join? Not to be released to it until answered. *(archive)*
 - **The 5.2 s stall at `source-activate`**: activation hands the player a new source and empties a buffer that still held about a minute. *(archive)*
 - **A node substitutes a remux for a transcode and says so in the payload**, and core never reads it. *(archive)*
 - **A 5 s preflight budget discards healthy standbys**: the web owns the budget, core the window. *(archive)*

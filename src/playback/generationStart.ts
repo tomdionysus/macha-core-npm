@@ -24,3 +24,11 @@ export function generationStartKind(session: PlaybackSession): GenerationStartKi
  * that knows better passes its own lead to `moveTo` and this is not used.
  */
 export const MOVE_LEAD_MARGIN_MS = 5_000;
+
+/**
+ * How much of the outgoing source's buffer is left unused when a replacement
+ * for a dead one is asked for ahead of the viewer. Nothing more can be fetched
+ * from the dead source, so the join has to come before that buffer ends, by
+ * enough for a host to make its cut. **A guess**, as `MOVE_LEAD_MARGIN_MS` is.
+ */
+export const REPLACEMENT_JOIN_MARGIN_MS = 2_000;

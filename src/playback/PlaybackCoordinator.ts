@@ -1,5 +1,5 @@
 import { createClientLogger } from '../diagnostics/ClientLog.js';
-import { MOVE_LEAD_MARGIN_MS } from './generationStart.js';
+import { MOVE_LEAD_MARGIN_MS, REPLACEMENT_JOIN_MARGIN_MS } from './generationStart.js';
 import { isEndpointRetryablePlaybackFailure, PlaybackSourceError, type PlaybackTransition, type Player } from '../platform/Platform.js';
 import type { MediaSummary, MediaTechnicalProfile, PlaybackCapabilities, PlaybackEvent, PlaybackSource, PlaybackMode } from '../types.js';
 import { generationAttemptBudgetMs } from './PlaybackResolver.js';
@@ -2557,8 +2557,9 @@ export class PlaybackCoordinator {
   /**
    * How far ahead of the viewer a move to this node should ask for.
    *
-   * Zero unless the player can hold through a lead, and zero when the lead
-   * would reach past the end of the title: there is nothing to ask for there,
+   * Zero unless the player can hold through a lead; zero while the viewer is
+   * paused, since the old picture then never plays up to the new start and the
+   * lead would be a skip forward; and zero when the lead would reach past the end of the title: there is nothing to ask for there,
    * and a move near the end is better made at the viewer's position than not
    * at all. Never remembered: re-read on every move, because a node's start
    * cost moves with its load.
@@ -2576,6 +2577,7 @@ export class PlaybackCoordinator {
       }
       return 0;
     }
+    if (this.snapshot.intent.paused) return 0;
     const estimate = this.options.resolver.startCostEstimate?.(endpointId, session);
     const requested = options.leadMs ?? (estimate === undefined ? 0 : estimate + MOVE_LEAD_MARGIN_MS);
     const leadMs = Number.isFinite(requested) ? Math.max(0, requested) : 0;
@@ -2583,6 +2585,22 @@ export class PlaybackCoordinator {
     const durationMs = session.durationMs;
     if (durationMs > 0 && viewerPositionMs + leadMs >= durationMs) return 0;
     return leadMs;
+  }
+
+  /**
+   * How far ahead of the viewer to ask for the replacement of a dead source.
+   *
+   * It is built while the viewer still has buffer to play, so one starting at
+   * the viewer has all of that to encode before they can join it. The lead is
+   * the one a move to the same node would get, but never past what is buffered:
+   * a dead source fetches nothing more, and an outgoing picture that stops
+   * short of the join would never reach it. None while a seek is outstanding,
+   * when the buffer measured belongs to the place being left.
+   */
+  private replacementJoinLeadMs(dead: PlaybackSession, viewerPositionMs: number): number {
+    if (this.seekIntentActive || !dead.endpoint) return 0;
+    const leadMs = this.moveLeadMs(dead.endpoint.id, dead, viewerPositionMs, {});
+    return Math.max(0, Math.min(leadMs, this.runwayMs() - REPLACEMENT_JOIN_MARGIN_MS));
   }
 
   /**
@@ -2858,8 +2876,8 @@ export class PlaybackCoordinator {
     // away and pay a second full start. So the position goes to the player as
     // it is -- negative, the viewer that far before this generation's start --
     // and a player that declared `holdsThroughLead` plays the outgoing source
-    // up to it.
-    const localPositionMs = ahead && session.mode !== 'direct' && desiredAbsoluteMs < Math.max(0, session.seekMs)
+    // up to it. Not for a viewer who has paused since: nothing plays up to it.
+    const localPositionMs = ahead && !this.snapshot.intent.paused && session.mode !== 'direct' && desiredAbsoluteMs < Math.max(0, session.seekMs)
       ? desiredAbsoluteMs - Math.max(0, session.seekMs)
       : this.activationPosition(session, desiredAbsoluteMs);
 
@@ -3920,10 +3938,10 @@ export class PlaybackCoordinator {
   /**
    * Build the replacement for a dead source and attach it.
    *
-   * Created at the viewer's position **now**, not where the failure was
+   * Created from the viewer's position **now**, not where the failure was
    * noticed, so the node produces from its own frontier instead of catching up
-   * to a target that moved while it waited. Then warmed, so the pipeline is
-   * running before the viewer arrives rather than after.
+   * to a target that moved while it waited; and ahead of it where the player
+   * can hold for that, see `replacementJoinLeadMs`.
    *
    * Bounded at every step, which the review gates in
    * `docs/principles-and-laws.md` ask for directly: the negotiation carries
@@ -4001,10 +4019,13 @@ export class PlaybackCoordinator {
       return;
     }
     this.lastRegenerationPositionMs = requestedPositionMs;
+    const requestedPositionRevision = this.positionRevision;
+    const joinLeadMs = this.replacementJoinLeadMs(dead, requestedPositionMs);
     this.log.warn('session-reaped-regenerating', {
       sessionId: dead.sessionId,
       endpoint: dead.endpoint,
       positionMs: requestedPositionMs,
+      joinLeadMs,
       runwayMs: this.runwayMs(),
       reason,
     });
@@ -4021,7 +4042,7 @@ export class PlaybackCoordinator {
           dead,
           this.options.media,
           capabilities,
-          requestedPositionMs,
+          requestedPositionMs + joinLeadMs,
           preferences,
         ));
       })(), attemptBudgetMs * 2 + RECOVERY_SUPERVISION_MARGIN_MS);
@@ -4053,7 +4074,9 @@ export class PlaybackCoordinator {
       this.serverSession = next;
       // Starts paused when the viewer is paused, so a source swapped in under
       // a stopped player simply works when they press play.
-      this.activateSession(next, this.snapshot.intent.positionMs, 'continue');
+      // A viewer who has moved since is not one to hold until the join.
+      this.activateSession(next, this.snapshot.intent.positionMs, 'continue',
+        joinLeadMs > 0 && requestedPositionRevision === this.positionRevision);
       this.patchSnapshot({ preparingSource: false, notice: undefined });
     } catch (regenerationError) {
       if (this.disposed) return;
