@@ -10,6 +10,13 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **The replacement of a reaped source is asked for ahead of the viewer** (2026-12-24, on `develop`; see `COMPLETED.md`). Fakes only. Left: watch one live in the web client, when its session starts and a node reaps a session mid-play; and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
 
+**Nothing is in progress.** Next, in order, none of it waiting on anyone:
+1. The three gaps in the `Platform`/`Player` contract, with RN consumers waiting (*Core to build or settle*; read the archive entry and check the code first, as several archived entries turned out to be done).
+2. The 5.2 s stall at `source-activate`, the same way.
+3. The rest of *Core to build or settle*, dropping what the code already does.
+
+For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
+
 **Core matches the final 0.98.0 list contract** (`0175651`, `391a14b`, `310687a`, on `develop`; `../macha/docs/api.md` wins over this file). Tested on fakes only: the contract is built and not released, and nodes run 0.97.3. Left:
 1. Run the cases of `CatalogueListApi.test.ts` against a real node. Macha will say when one runs 0.98.0.
 2. Tell web and Android TV of the articles change as each session starts; Macha was told no web session is known here. Tell them of `orderedTitle` too.
@@ -23,7 +30,7 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from `ead6523`, before the replacement's lead: the phone was building an APK through the link. Rebuild it when the phone says it is done. Tell the phone and Tizen TV before a rebuild: it lands under whatever bundle is being built through the link.
+`dist` is built from `38c1235`, the last change to `src`. The phone is building a production APK on it and was promised word before the next rebuild. Tell the phone and Tizen TV before a rebuild: it lands under whatever bundle is being built through the link.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 

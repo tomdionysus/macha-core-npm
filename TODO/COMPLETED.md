@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## The documented setup names only options the host has (2026-12-24, `3a974d1`)
+
+The README, `docs/async-storage.md` and `docs/examples/headless.mjs` passed `ephemeralStorage`, which `MachaHost` no longer has, so the README's setup did not compile. They describe `secureStorage` instead. The README's block was typechecked against `src`; the example was loaded, not run against a node.
+
 ## A reaped source's replacement starts ahead of the viewer (2026-12-24, on `develop`, not released)
 
 It was asked for at the viewer's position with up to 26 s of buffer left, so the node had all of that to encode before the viewer could join. It is now asked for ahead, by the lead a move to that node would get, for a player with `holdsThroughLead` only, and never past the buffer left less 2 s. No lead for a seek, without an estimate, in direct play or past the title's end. If the viewer moves while it is being made, they are not held for it.
