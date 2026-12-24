@@ -1,3 +1,4 @@
+import { DEFAULT_REQUEST_TIMEOUT_MS } from '../api/httpCompat.js';
 import { describe, expect, it, vi } from 'vitest';
 import { PlaybackSourceError, type Player } from '../platform/Platform.js';
 import type { MediaSummary, PlaybackCapabilities, PlaybackEvent, PlaybackSource } from '../types.js';
@@ -5367,6 +5368,34 @@ describe('keeping a paused remux pipeline warm for a player that cannot double b
         await coordinator.close();
       }
       expect(playlistFetches(fetchMock)).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['never answers', () => new Promise<Response>(() => undefined)],
+    ['stops after its headers', async () => new Response(new ReadableStream({}))],
+  ])('goes on asking when a fetch %s, and leaves nothing behind on resume', async (_name, answer) => {
+    vi.useFakeTimers();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => { signals.push(init?.signal); return answer(); }));
+    try {
+      const { coordinator } = await paused(remux(60_000), true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(signals).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS * 2);
+      expect(signals[0]?.aborted).toBe(true);
+      // Half the idle time from the last tick, not from the end of its fetch.
+      await vi.advanceTimersByTimeAsync(30_000 - DEFAULT_REQUEST_TIMEOUT_MS * 2);
+      expect(signals).toHaveLength(2);
+
+      coordinator.setPaused(false);
+      expect(signals[1]?.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(signals).toHaveLength(2);
+      await coordinator.close();
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();

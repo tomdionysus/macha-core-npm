@@ -1,3 +1,4 @@
+import { boundedFetch, DEFAULT_REQUEST_TIMEOUT_MS } from '../api/httpCompat.js';
 import { createClientLogger } from '../diagnostics/ClientLog.js';
 import { MOVE_LEAD_MARGIN_MS, REPLACEMENT_JOIN_MARGIN_MS } from './generationStart.js';
 import { isEndpointRetryablePlaybackFailure, PlaybackSourceError, type PlaybackTransition, type Player } from '../platform/Platform.js';
@@ -2144,6 +2145,10 @@ export class PlaybackCoordinator {
    */
   private schedulePausedWarmth(): void {
     this.stopPausedWarmth();
+    this.armPausedWarmth();
+  }
+
+  private armPausedWarmth(): void {
     if (this.disposed || !this.options.player.needsPipelineKeptWarm) return;
     const session = this.serverSession ?? this.snapshot.session;
     const idleMs = session?.source.budgets?.pipelineIdleMs;
@@ -2152,26 +2157,36 @@ export class PlaybackCoordinator {
       this.log.warn('paused-warmth-unavailable', { sessionId: session.sessionId, reason: 'pipeline_idle_ms not stated' });
       return;
     }
+    const intervalMs = idleMs / 2;
     this.warmthTimer = setTimeout(() => {
       this.warmthTimer = undefined;
-      void this.warmPausedPipeline().finally(() => {
-        if (!this.disposed && this.snapshot.intent.paused) this.schedulePausedWarmth();
-      });
-    }, idleMs / 2);
+      if (!this.snapshot.intent.paused) return;
+      void this.warmPausedPipeline(Math.min(DEFAULT_REQUEST_TIMEOUT_MS, intervalMs));
+      // Not after the fetch: one that hangs must not use up the node's idle time.
+      this.armPausedWarmth();
+    }, intervalMs);
   }
 
-  private async warmPausedPipeline(): Promise<void> {
+  private async warmPausedPipeline(timeoutMs: number): Promise<void> {
     const session = this.serverSession ?? this.snapshot.session;
     if (this.disposed || !this.snapshot.intent.paused || !session || session.mode !== 'remux') return;
     const controller = new AbortController();
     this.warmthFetch = controller;
     try {
       // The signed playlist URL carries its own authority: no header needed.
-      const response = await fetch(session.source.url, { cache: 'no-store', signal: controller.signal });
-      // Read to the end: a playlist is small, and an unread body can hold the
-      // connection on some native fetch implementations.
-      await response.text().catch(() => undefined);
-      this.log.debug('paused-warmth', { sessionId: session.sessionId, status: response.status });
+      const status = await boundedFetch(
+        (url, init) => fetch(url, init),
+        session.source.url,
+        { cache: 'no-store', signal: controller.signal },
+        timeoutMs,
+        async (response) => {
+          // Read to the end: a playlist is small, and an unread body can hold
+          // the connection on some native fetch implementations.
+          await response.text().catch(() => undefined);
+          return response.status;
+        },
+      );
+      this.log.debug('paused-warmth', { sessionId: session.sessionId, status });
     } catch (error) {
       if (!controller.signal.aborted) this.log.debug('paused-warmth-failed', { sessionId: session.sessionId, error });
     } finally {

@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A paused remux stays warm though a fetch hangs (2026-12-24)
+
+For Tizen TV, the one client that asks for it. The next tick was set only when the playlist fetch ended, so one that hung stopped the keep-warm for the rest of the pause, and the node reclaimed the pipeline the player cannot recover from losing. The next tick is now set before the fetch, and the fetch has 8 s at most, or the interval if shorter, headers and body. `cache: 'no-store'` stays there: only React Native rewrites a signed URL for it, and no React Native client turns this on. Two new tests, both seen red first. Gate: 1891 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## The HLS walk has a limit on every body, and the coverage gaps (2026-12-24)
 
 Testing the files lowest in coverage found two faults in `hlsWalk.ts`, which both TV clients use. No device has the mend.
