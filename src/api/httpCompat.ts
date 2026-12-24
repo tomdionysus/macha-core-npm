@@ -41,8 +41,8 @@ function isAbortError(error: unknown): boolean {
  * `read` runs in here because a response is headers only: its body can stop
  * arriving, or the caller leave, long after `fetch` has resolved. `timeoutMs`
  * covers both unless `bodyTimeoutMs` gives the body its own time from the
- * headers; `null` gives it no limit, for a file of any size, which only the
- * caller ends. Both ends are kept here, not left to `fetcher` or `read`, since
+ * headers; `null` gives a file of any size no limit, so only the caller ends
+ * it, while a refusal in its place still has `DEFAULT_REQUEST_TIMEOUT_MS`. Both ends are kept here, not left to `fetcher` or `read`, since
  * not every platform ends them when the signal says so. An error `read` throws
  * is the caller's own and passes as it is.
  */
@@ -83,7 +83,9 @@ export async function fetchWithTimeout<T>(
     const response = await Promise.race([ended, answer()]);
     if (bodyTimeoutMs !== undefined) {
       clearTimeout(timer);
-      timer = bodyTimeoutMs === null ? undefined : endAfter(bodyTimeoutMs, 'The body from');
+      // A refusal's body is a message, never the file.
+      const bodyMs = bodyTimeoutMs ?? (response.ok ? undefined : DEFAULT_REQUEST_TIMEOUT_MS);
+      timer = bodyMs === undefined ? undefined : endAfter(bodyMs, 'The body from');
     }
     return await Promise.race([ended, read(response)]);
   } finally {

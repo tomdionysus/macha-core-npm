@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A refused file or artwork has a limit on its body (2026-12-24)
+
+A file's body has no limit, and that covered a refusal's body too, so an error that stopped arriving held the call until the caller left. An answer that is not `ok` now has 8 s for its body in `fetchWithTimeout`, since it is a message and never the file. Two new tests, both seen red first. Gate: 1826 tests in 97 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## Playback calls: every one has a limit (2026-12-24)
 
 Read and found real: a node that never answers could hold a `start=async` create, a change, a close, an abandoned start and a facts lookup for ever, so a start or failover never reached the next node.

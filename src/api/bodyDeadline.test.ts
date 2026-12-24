@@ -70,6 +70,16 @@ describe('a body that stops arriving', () => {
     expect(ended()).toMatchObject({ name: 'AbortError' });
   });
 
+  it.each([
+    ['file', () => new MachaCatalogueApi('http://a', auth(503)).content('m')],
+    ['artwork', () => new MachaCatalogueApi('http://a', auth(503)).artwork('m')],
+  ])('ends a refused %s, whose body is no file', async (_name, call) => {
+    const ended = outcome(call());
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+    expect(ended()).toBeInstanceOf(MachaRequestTimeoutError);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('stops a list when the caller leaves while it is arriving', async () => {
     const leave = new AbortController();
     const ended = outcome(new MachaCatalogueApi('http://a', auth()).search('x', 50, leave.signal));
