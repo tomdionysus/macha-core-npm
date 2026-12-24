@@ -20,7 +20,7 @@ The phone's download list and queue, reworked (Tom: "Downloads only"). Shape agr
 - `AbortSignal.throwIfAborted` is not used: the no-DOM type check has no such method, so a host may not.
 - `ParsedRow` moved out of `musicLibrary.ts` to be shared.
 
-34 new tests, written first and seen to fail for want of the modules; then 21 rules broken one at a time. Three survived at first: one guard was redundant and went, two tests were tightened. Gate: 1773 tests in 95 files, type check, no-DOM check and build. Fakes only; no real transfer.
+35 new tests, written first and seen to fail for want of the modules; then 20 rules broken one at a time. Three survived at first: one guard was redundant and went, two tests were tightened. Gate: 1773 tests in 95 files, type check, no-DOM check and build. Fakes only; no real transfer.
 
 ## Artwork residues: nothing for core (checked 2026-12-24, nothing changed)
 
