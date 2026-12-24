@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bootstrapEndpoints, EndpointRegistry } from '../cluster/EndpointRegistry.js';
+import { ClusterPlaybackFactsApi } from './ClusterPlaybackFactsApi.js';
 import { MachaPlaybackFactsApi } from './MachaPlaybackFactsApi.js';
 
 function json(body: unknown, status = 200): Response {
@@ -130,5 +132,41 @@ describe('MachaPlaybackFactsApi availability (server 0.82.0)', () => {
       availability: 'unavailable', extents: 12, extentsLocal: 0, extentsUnavailable: 12, extentsUnknown: 0, surveyedGeneration: 9, surveyedUnixMs: 5,
     });
     expect(older).not.toHaveProperty('availability');
+  });
+});
+
+/** The contract: a success always carries `media`, and when no file can be reported the request fails. */
+describe('MachaPlaybackFactsApi on a success that is not an answer', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const brokenOff = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"media": ['));
+      controller.error(new TypeError('connection lost'));
+    },
+  }));
+  const cases: [string, () => Response][] = [
+    ['a page from a proxy', () => new Response('<html>sign in</html>', { status: 200 })],
+    ['a body that breaks off', brokenOff],
+    ['an envelope with no media', () => json({ item_id: 'movie:1' })],
+  ];
+
+  it.each(cases)('fails on %s, rather than saying the item has no files', async (_name, answer) => {
+    vi.stubGlobal('fetch', vi.fn(async () => answer()));
+    await expect(new MachaPlaybackFactsApi('http://node.test').facts({ itemId: 'movie:1' })).rejects.toBeInstanceOf(Error);
+  });
+
+  it.each(cases)('asks the next node after %s', async (_name, answer) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.startsWith('http://a.test') ? answer() : json({ media: [entry] }))));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a.test', 'http://b.test']));
+    const facts = await new ClusterPlaybackFactsApi(registry).facts({ itemId: 'movie:1' });
+    expect(facts.map((file) => file.mediaId)).toEqual(['macha:abc']);
+  });
+
+  it('drops an entry that is not one and keeps the others', async () => {
+    respond({ media: [null, 'x', { ...entry, streams: [null, ...entry.streams] }] });
+    const files = await new MachaPlaybackFactsApi('http://node.test').facts({ itemId: 'movie:1' });
+    expect(files.map((file) => file.mediaId)).toEqual(['macha:abc']);
+    expect(files[0]?.profile.streams).toHaveLength(1);
   });
 });

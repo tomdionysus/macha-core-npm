@@ -37,6 +37,16 @@ describe('ClusterStatusRouter', () => {
     expect(registry.candidates()[0]?.endpoint.id).toBe('http://a');
   });
 
+  it('asks the next node when a proxy answers for the first', async () => {
+    const payload = { cluster: {}, nodes: [], generated_at_unix_ms: 1 };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (
+      url.startsWith('http://a') ? new Response('<html>sign in</html>', { status: 200 }) : json(payload)
+    )));
+    const api = new ClusterStatusRouter(new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b'])));
+
+    await expect(api.status()).resolves.toEqual(payload);
+  });
+
   it('never replays a connectivity action with an uncertain outcome', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new TypeError('connection lost'));
     vi.stubGlobal('fetch', fetchMock);

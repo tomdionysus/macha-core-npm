@@ -461,6 +461,20 @@ describe('ending a session server-side', () => {
     expect(registry.candidates().find((c) => c.endpoint.baseUrl === 'http://a.test')?.health.consecutiveFailures).toBe(1);
   });
 
+  it('does not take a page from a proxy for a sign-out, and asks the next node', async () => {
+    // The node answers 204. Nothing was revoked by whatever sent this.
+    const page = () => new Response('<html>sign in</html>', { status: 200 });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(page())
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(revokeSessionAnyNode(twoNodes(), 'token')).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    vi.stubGlobal('fetch', vi.fn(async () => page()));
+    await expect(revokeSessionAnyNode(twoNodes(), 'token')).rejects.toBeInstanceOf(Error);
+  });
+
   it('says so plainly when there is no node to ask', async () => {
     const empty = new EndpointRegistry(bootstrapEndpoints([]));
 

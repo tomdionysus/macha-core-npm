@@ -8,6 +8,12 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A success that is not the node's is a failure (2026-12-24)
+
+Four calls read a 200 that was not JSON (a proxy or sign-in page), or a body that broke off, as an answer: playback facts said the item had no files, the server status said playback was available, the cluster status gave `undefined`, and signing out reported done though no node had revoked anything. Each now fails, so the next node is asked. Facts also refuse an envelope with no `media`, which the server never sends (`docs/streaming.md`: when no file can be reported the request fails), drop a malformed entry or stream, and treat a gateway's own failure as an unreachable server. A sign-out counts on a 204, which is what the node sends (`session_api.cpp`), or on a JSON success.
+
+Read and left alone: `platformSurface.ts` (its unrun branches are reports for hosts with parts missing), `MachaCatalogueApi` (a `PUT` sends artwork with core's absolute `url`, which the node ignores) and `MachaManageApi`. Ten new tests, all seen red first. Gate: 1901 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## A paused remux stays warm though a fetch hangs (2026-12-24)
 
 For Tizen TV, the one client that asks for it. The next tick was set only when the playlist fetch ended, so one that hung stopped the keep-warm for the rest of the pause, and the node reclaimed the pipeline the player cannot recover from losing. The next tick is now set before the fetch, and the fetch has 8 s at most, or the interval if shorter, headers and body. `cache: 'no-store'` stays there: only React Native rewrites a signed URL for it, and no React Native client turns this on. Two new tests, both seen red first. Gate: 1891 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.

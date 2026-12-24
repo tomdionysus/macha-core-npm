@@ -94,4 +94,8 @@ describe('MachaServerApi', () => {
     await expect(new MachaServerApi('').status()).rejects.toBeInstanceOf(MachaConnectionError);
   });
 
+  it('does not call playback available on the word of a page from a proxy', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>sign in</html>', { status: 200 })));
+    await expect(new MachaServerApi('').status()).rejects.toBeInstanceOf(MachaConnectionError);
+  });
 });

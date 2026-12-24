@@ -81,7 +81,8 @@ export class MachaServerApi implements ServerApi {
       withResponseBody,
     );
     const playback = objectValue(parsed.body) ?? {};
-    if (isGatewayConnectionFailure(response, parsed.wasJson)) throw serverUnreachable();
+    // A success that is not JSON came from something in front of the node.
+    if (isGatewayConnectionFailure(response, parsed.wasJson) || (response.ok && !parsed.wasJson)) throw serverUnreachable();
 
     const envelope = response.ok ? undefined : parseErrorEnvelope(parsed.body, `${response.status} ${response.statusText}`);
 

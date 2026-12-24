@@ -1,5 +1,6 @@
 import { extentAvailability } from './availability.js';
-import { fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString, withResponseBody } from './httpCompat.js';
+import { envelopeArray, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString, readJsonBody, readResponseBody } from './httpCompat.js';
+import { isGatewayConnectionFailure, serverUnreachable } from './serverConnection.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
 import { parseErrorEnvelope } from './errorEnvelope.js';
 import { MachaApiError } from './MachaCatalogueApi.js';
@@ -108,21 +109,16 @@ export class MachaPlaybackFactsApi implements PlaybackFactsApi {
     ]);
     if (!query) throw new MachaApiError('Playback facts need an item id or a media id.', 400, 'invalid_request');
 
-    const { response, body } = await fetchWithTimeout(
+    const body = await fetchWithTimeout(
       (url, init) => this.auth.fetch(url, init ?? {}),
       `${this.baseUrl}/api/v1/playback/media?${query}`,
       { method: 'GET', headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }), signal },
       FACTS_TIMEOUT_MS,
-      withResponseBody,
+      (response) => this.answer(response),
     );
-    if (!response.ok) {
-      const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
-      throw new MachaApiError(`Macha playback facts failed: ${parsed.message}`, response.status, parsed.code, parsed.detail);
-    }
-
-    const record = body as { item_id?: string; media?: unknown[]; unavailable?: unknown[] } | undefined;
-    const media = Array.isArray(record?.media) ? record.media : [];
-    const unavailable = (Array.isArray(record?.unavailable) ? record.unavailable : []).flatMap((entry): UnavailableMedia[] => {
+    const media = envelopeArray<unknown>(body, 'media', (message) => new MachaApiError(message, 502, 'invalid_response'));
+    const record = body as { item_id?: unknown; unavailable?: unknown };
+    const unavailable = (Array.isArray(record.unavailable) ? record.unavailable : []).flatMap((entry): UnavailableMedia[] => {
       const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
       if (typeof item.media_id !== 'string') return [];
       return [{
@@ -132,10 +128,11 @@ export class MachaPlaybackFactsApi implements PlaybackFactsApi {
       }];
     });
     const files = media.flatMap((entry) => {
-      const item = entry as Record<string, unknown>;
+      const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
       const mediaId = typeof item.media_id === 'string' ? item.media_id : undefined;
       if (!mediaId) return [];
-      const streams = Array.isArray(item.streams) ? item.streams as WireFactsStream[] : [];
+      const streams = (Array.isArray(item.streams) ? item.streams : [])
+        .filter((stream): stream is WireFactsStream => Boolean(stream) && typeof stream === 'object');
       const profile: MediaTechnicalProfile = {
         mediaId,
         format: typeof item.format === 'string' ? item.format : '',
@@ -151,7 +148,7 @@ export class MachaPlaybackFactsApi implements PlaybackFactsApi {
       const availability = extentAvailability(item);
       return [{
         mediaId,
-        itemId: typeof record?.item_id === 'string' ? record.item_id : undefined,
+        itemId: typeof record.item_id === 'string' ? record.item_id : undefined,
         path: typeof item.path === 'string' ? item.path : undefined,
         sizeBytes: profile.sizeBytes,
         profile,
@@ -160,5 +157,24 @@ export class MachaPlaybackFactsApi implements PlaybackFactsApi {
       }];
     });
     return { files, unavailable };
+  }
+
+  /**
+   * The body of a success, or a failure the next node is asked after. A body
+   * that is not JSON or that breaks off is never read as an item with no files.
+   */
+  private async answer(response: Response): Promise<unknown> {
+    if (!response.ok) {
+      const { body, wasJson } = await readResponseBody(response);
+      if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
+      const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
+      throw new MachaApiError(`Macha playback facts failed: ${parsed.message}`, response.status, parsed.code, parsed.detail);
+    }
+    try {
+      return await readJsonBody<unknown>(response);
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new MachaApiError('Macha playback facts answered with a body that is not JSON.', 502, 'invalid_response');
+      throw error;
+    }
   }
 }

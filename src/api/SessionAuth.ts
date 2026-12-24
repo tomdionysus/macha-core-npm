@@ -293,7 +293,10 @@ export async function revokeSessionAnyNode(registry: EndpointRegistry, token: st
         DEFAULT_REQUEST_TIMEOUT_MS,
         withResponseBody,
       );
-      if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
+      // The node answers 204. Any other success that is not JSON came from
+      // something in front of it, and revoked nothing.
+      const notTheNode = response.ok && response.status !== 204 && !wasJson;
+      if (isGatewayConnectionFailure(response, wasJson) || notTheNode) throw serverUnreachable();
       registry.recordSuccess(endpoint.id);
       // Already unacceptable is already revoked, as far as the caller is
       // concerned. Anything else the node says is a real failure to revoke and

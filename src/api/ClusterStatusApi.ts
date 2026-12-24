@@ -466,7 +466,8 @@ export class MachaClusterStatusApi implements ClusterStatusApi {
       DEFAULT_REQUEST_TIMEOUT_MS,
       withResponseBody,
     );
-    if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
+    // A success that is not JSON came from something in front of the node.
+    if (isGatewayConnectionFailure(response, wasJson) || (response.ok && !wasJson)) throw serverUnreachable();
     if (!response.ok) {
       const record = body && typeof body === 'object' && !Array.isArray(body)
         ? body as Record<string, unknown>
