@@ -8,28 +8,22 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**Core matches the final 0.98.0 list contract** (`0175651`, on `develop`; `../macha/docs/api.md` wins over this file). Tested on fakes only: the contract is built and not released, and nodes run 0.97.3. Left:
+**Core matches the final 0.98.0 list contract** (`0175651`, `391a14b`, `310687a`, on `develop`; `../macha/docs/api.md` wins over this file). Tested on fakes only: the contract is built and not released, and nodes run 0.97.3. Left:
 1. Run the cases of `CatalogueListApi.test.ts` against a real node. Macha will say when one runs 0.98.0.
-2. Tell web and Android TV of the articles change as each session starts; Macha was told no web session is known here.
+2. Tell web and Android TV of the articles change as each session starts; Macha was told no web session is known here. Tell them of `orderedTitle` too.
 
 **Whole lists and Home's pause: core's part is done** (2026-12-23), not released. Lists are mapped and sorted in slices (`3394a34`) and read in pages of 200 (`008a8ec`); A85 timings in `COMPLETED.md`. Home's pause at launch was the phone drawing its rails, not core: it began 1 ms after `home()` resolved. The phone mended it in its `f08c13b` (245-255 ms to 123-129, its figures). The other launch pauses are the phone's too. Its A85 runs a build of its `develop` `01174f5` on `dist` `008a8ec`, which is before `f08c13b`; Tom's S23 is on 0.14.1, with none of this.
 
 With the clients:
-- Phone: its sliced sort and launch fix are on its `develop` (`138c7e5`, `f952d38`; it says so, 2026-12-23), built against `dist` `008a8ec`. Tizen TV: wired, uncommitted until core is on npm; it has not run it on a set yet, and will time its A to Z index and Search.
+- Phone: its sliced sort, launch fix and windowed Films grid are on its `develop`; nothing waits on core.
+- Tizen TV: sliced sort wired, uncommitted until core is on npm; it will time its A to Z index and Search on a set.
+- Android TV, when its session starts: also to pause with `requestIdleCallback` (`yieldToHost`, or its own `TimeSlices`).
 
-**Before it:** the windowed list for very large libraries, pushed, not released. What it does, its gate counts and every A85 timing are in `COMPLETED.md`. Core has nothing left to build for it until Macha serves the routes. Next, in order:
-1. Phone: nothing for core. Its root pauses with `requestIdleCallback` (`4c02b75`) and its Films grid is windowed (`14cecaf`), both on its `develop`; `4c02b75` was not pushed when it told us. It is tracing two start-up tasks of about 260 ms of its own.
-2. Core: when Macha says which node serves the list routes, run one contract test against it, from the cases in `CatalogueListApi.test.ts`.
-3. Core: tell web, Android TV and Tizen the articles change (below) as each session starts; the coordinator will point them here. Tell Android TV too to pause with `requestIdleCallback` (`yieldToHost`, or its own `TimeSlices`).
-4. Core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
+Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is at `008a8ec` and current. The phone says it may be rebuilt freely now (2026-12-23); still tell it and Tizen TV when it is.
+`dist` is current with `develop`. Tell the phone and Tizen TV before a rebuild: it lands under whatever bundle is being built through the link. (On 2026-12-24 they were told after it.)
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
-
-No list cache: the windowed list replaces it. The phone falls back to whole lists on old nodes.
-
-**Earlier**, committed and pushed on Tom's word (2026-12-22), not released: elided articles, artwork by size, the error behind `serverUnreachable`, and a fix found on the way: a refused session was reported as every node unreachable. What each does and the gate counts are in `COMPLETED.md`.
 
 Decisions, with reasons:
 - `WHOLE_LIST_PAGE` stays 200, from the A85's timings: 100 makes the longest task little shorter and tracks half as slow again; 500 makes tracks about 1 to 1.5 s quicker and the task about 10 ms longer, and Tom's ruling puts the thread first.
@@ -68,7 +62,6 @@ The change, every list `readonly string[] | undefined` and last, required so a f
 
 **Waiting on Macha:** a node with the list routes and the artwork sizes. Both ship together, after 0.97.3 and before 0.98.0. Nothing of the sizes is built there yet, so names may move.
 **Open questions:** none. A release needs Tom's own word.
-**On rebuilding `dist`:** tell the phone and Tizen TV; a rebuild lands under whatever bundle is being built through the link.
 
 ---
 
@@ -156,7 +149,7 @@ Decided:
 - **Refusals come in two shapes** (Macha, 2026-12-24): `{error: code, message}` from the catalogue routes, `{status, error: {code, message}}` from the page reader they share (`bad_limit`, a malformed cursor). Core reads both, pinned by tests. Macha may make them one, and will say first.
 - **A whole list starts again on `stale_cursor`, at most three times, and keeps an id once** (core, 2026-12-24): lists page by title now, so new articles or a new title can move items between pages.
 - **`recent` is by `added_ns`** (core, 2026-12-24), as the server's `-added`, and by `updated_ns` only where a node does not send it. So a re-catalogued title no longer moves to the top of a whole list.
-- **Open, `sort_title`:** the server and the shard cache sort on it, and core's whole lists on the title shown, so a title with a different `sort_title` can sit elsewhere in a paged list.
+- **Whole lists order and letter by `sort_title` too** (core, 2026-12-24), as the server's pages and the shard cache do. `MediaSummary.sortTitle` is there only where it differs from `title`, which in the server source read here takes a hand edit; `orderedTitle(item)` picks. Saved titles drop it. A client that letters or orders items itself must pass `orderedTitle(item)`: Tizen TV `useAlphabetIndex.ts:44`, phone `offlineLibrary.ts` (told). An edit that sends `title` alone leaves the old `sort_title` on the server, so the title stays filed under its old name: raised with Macha.
 - **Ties** (Macha, 2026-12-23): in `-year` and `-added` they stay in ascending title order, then id; only `-title` reverses fully. As core and its fake have it.
 - **How:** tests from the spec, each seen red first; bounded readers; a deadline on every call; transport and clock handed in; no release without Tom's yes.
 

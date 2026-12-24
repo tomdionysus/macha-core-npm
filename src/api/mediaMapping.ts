@@ -165,6 +165,7 @@ export function mediaSummary(item: CatalogueItem): MediaSummary {
     id: item.id,
     kind: item.kind,
     title: item.title,
+    ...(item.sort_title && item.sort_title !== item.title ? { sortTitle: item.sort_title } : {}),
     year: optionalNumber(item.year),
     synopsis: item.synopsis || undefined,
     artwork: mapArtwork(item.effective_artwork ?? item.artwork),

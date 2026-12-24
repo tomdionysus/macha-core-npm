@@ -113,6 +113,7 @@ describe('PlaylistStore', () => {
       synopsis: 'x'.repeat(5000),
       catalogueUpdatedNs: 1,
       catalogueAddedNs: 1,
+      sortTitle: 'filed under',
       releaseDate: '2020-01-01',
       availability: 'unavailable',
       artwork: { poster: { id: 'art', mimeType: 'image/jpeg', url: 'https://node/a' } },

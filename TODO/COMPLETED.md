@@ -8,6 +8,14 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Whole lists filed as the server files them (2026-12-24, on `develop`, not released)
+
+A title whose `sort_title` was edited sat in one place in a paged list and in another in a whole one. `MediaSummary.sortTitle` now carries it where it differs from `title`, and `orderedTitle(item)` gives the one to order and letter by. The media sorts, `sortMediaByIndexedTitle`, `availableAlphabetKeys` and the two book orders use it. Saved titles drop it. No signature changed.
+
+A test's fixture gave items a `sort_title` that was not their title, which the server does not; mended. The 60,000-pair collator test has 60 s, since it passed its 5 s on a Mac under heavy load.
+
+Gate: 1696 tests in 92 files, typecheck, `lint:platform`, build, `dist:check`. Fakes only.
+
 ## Core against the final 0.98.0 list contract (2026-12-24, `0175651` and the commit after it, not released)
 
 Found by reading core against `../macha/docs/api.md`; two of them would have broken on the first 0.98.0 node:

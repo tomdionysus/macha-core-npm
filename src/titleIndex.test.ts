@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  alphabetIndexKey, availableAlphabetKeys, compareIndexedTitles, compareTitleOrderKeys, indexedTitle, sortMediaByIndexedTitle, titleOrderKey,
+  alphabetIndexKey, availableAlphabetKeys, compareIndexedTitles, compareTitleOrderKeys, indexedTitle, orderedTitle, sortMediaByIndexedTitle, titleOrderKey,
 } from './titleIndex.js';
 import type { MediaSummary } from './types.js';
 
@@ -90,6 +90,16 @@ describe('grouping and ordering titles for an alphabet index', () => {
   });
 });
 
+describe('a title filed under another', () => {
+  const films = [{ ...item('1', 'Se7en'), sortTitle: 'The Zeven' }, item('2', 'The Matrix'), item('3', 'Zodiac')];
+
+  it('is ordered, and has its letter, by the title it is filed under', () => {
+    expect(films.map(orderedTitle)).toEqual(['The Zeven', 'The Matrix', 'Zodiac']);
+    expect(sortMediaByIndexedTitle(films, ENGLISH).map(({ id }) => id)).toEqual(['2', '1', '3']);
+    expect(availableAlphabetKeys(films, ENGLISH)).toEqual(new Set(['M', 'Z']));
+  });
+});
+
 describe('the list of articles', () => {
   it('is the one given, not a fixed one', () => {
     expect(indexedTitle('Der Untergang', ['der', 'die'])).toBe('Untergang');
@@ -167,7 +177,8 @@ describe('ordering without the collator, a slow native call on a phone', () => {
       if (Math.sign(compareTitleOrderKeys(titleOrderKey(a, []), titleOrderKey(b, []))) !== expected) wrong.push(JSON.stringify([a, b, expected]));
     }
     expect(wrong.slice(0, 5)).toEqual([]);
-  });
+    // Two or three seconds alone, longer on a machine doing other work.
+  }, 60_000);
 
   it('asks it only about a title it cannot order itself', () => {
     const compare = vi.spyOn(Intl.Collator.prototype, 'compare', 'get');

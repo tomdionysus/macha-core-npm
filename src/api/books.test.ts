@@ -65,6 +65,12 @@ describe('orderBooksInSeries', () => {
     expect(order(undefined)).toEqual([['b', 't'], ['b', 't']]);
   });
 
+  it('breaks a tie by the title a book is filed under', () => {
+    const books = [{ ...inSeries('z', 1, 'Alpha'), sortTitle: 'Zeta' }, inSeries('b', 1, 'Beta')];
+    expect(orderBooksInSeries(books, 'series:s', undefined).map(({ id }) => id)).toEqual(['b', 'z']);
+    expect(orderBooksByPublication(books, undefined).map(({ id }) => id)).toEqual(['b', 'z']);
+  });
+
   it('does not reorder its input', () => {
     const input = [inSeries('two', 2), inSeries('one', 1)];
     orderBooksInSeries(input, 'series:s', undefined);

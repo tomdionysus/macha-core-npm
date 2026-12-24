@@ -14,7 +14,8 @@ function catalogueItem(id: string, kind: CatalogueKind, partial: Partial<Catalog
     id,
     kind,
     title: id,
-    sort_title: id,
+    // The server files an item under its title until someone edits it.
+    sort_title: partial.title ?? id,
     synopsis: '',
     parent_id: null,
     year: null,
@@ -240,6 +241,18 @@ describe('MachaMediaApi', () => {
     const api = new MachaMediaApi(catalogue, AT_ONCE);
     const movies = await api.movies();
     expect(movies[0]).toMatchObject({ catalogueUpdatedNs: 123456789, catalogueAddedNs: 1234 });
+  });
+
+  it('keeps the title an item is filed under only where it is not the title shown', async () => {
+    const catalogue = new FakeCatalogue();
+    catalogue.list = (kind?: CatalogueKind) => Promise.resolve(kind === 'movie' ? [
+      catalogueItem('seven', 'movie', { title: 'Se7en', sort_title: 'Seven' }),
+      catalogueItem('same', 'movie', { title: 'Alien', sort_title: 'Alien' }),
+      catalogueItem('none', 'movie', { title: 'Zodiac', sort_title: '' }),
+    ] : []);
+    const movies = await new MachaMediaApi(catalogue, AT_ONCE).movies();
+    expect(Object.fromEntries(movies.map((movie) => [movie.id, movie.sortTitle]))).toEqual({ seven: 'Seven', same: undefined, none: undefined });
+    expect(movies.filter((movie) => 'sortTitle' in movie)).toHaveLength(1);
   });
 
   it('coalesces non-cancellable artwork demand and caches the completed blob', async () => {

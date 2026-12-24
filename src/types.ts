@@ -107,6 +107,8 @@ export interface MediaSummary {
   id: string;
   kind: MediaKind;
   title: string;
+  /** The title it is filed under, when that is not `title`. Order and letter by `orderedTitle`; never show it. */
+  sortTitle?: string;
   year?: number;
   synopsis?: string;
   artwork?: Artwork;

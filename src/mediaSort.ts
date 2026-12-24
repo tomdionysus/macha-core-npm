@@ -1,7 +1,7 @@
 import type { CatalogueSort } from './api/CatalogueListApi.js';
 import { compareNewestCatalogue } from './recentMedia.js';
 import type { TimeSlices } from './runtime/TimeSlices.js';
-import { compareTitleOrderKeys, titleOrderKey, type TitleArticles, type TitleOrderKey } from './titleIndex.js';
+import { compareTitleOrderKeys, orderedTitle, titleOrderKey, type TitleArticles, type TitleOrderKey } from './titleIndex.js';
 import type { MediaSummary } from './types.js';
 
 /**
@@ -29,7 +29,7 @@ export class MediaInOrder {
   constructor(readonly item: MediaSummary, private readonly articles: TitleArticles) {}
 
   get title(): TitleOrderKey {
-    return this.titleKey ??= titleOrderKey(this.item.title, this.articles);
+    return this.titleKey ??= titleOrderKey(orderedTitle(this.item), this.articles);
   }
 }
 

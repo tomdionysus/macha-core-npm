@@ -65,6 +65,11 @@ describe('the sort tables', () => {
     }
   });
 
+  it('orders by title, and breaks a tie of years, by the title an item is filed under', () => {
+    const films = [item('m', 'Matrix', 2020), { ...item('z', 'Alien', 2020), sortTitle: 'Zeta' }];
+    for (const key of ['title', 'year'] as const) expect(ids(orderMedia(films, key, LIBRARY_SORTS, ENGLISH))).toEqual(['m', 'z']);
+  });
+
   it('returns a copy even for relevance, so a caller sorting it in place cannot reorder the source', () => {
     expect(orderMedia(items, 'relevance', SEARCH_SORTS, ENGLISH)).not.toBe(items);
   });

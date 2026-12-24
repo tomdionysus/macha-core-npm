@@ -43,6 +43,11 @@ export function withoutLeadingArticle(text: string, articles: TitleArticles): st
   return article === undefined ? trimmed : trimmed.slice(article.length).trimStart();
 }
 
+/** The title an item is ordered and lettered by, as the server's pages are: the one it is filed under, or else its own. */
+export function orderedTitle(item: Pick<MediaSummary, 'title' | 'sortTitle'>): string {
+  return item.sortTitle || item.title;
+}
+
 /** The title less one leading article. A title that is only an article keeps it. */
 export function indexedTitle(title: string, articles: TitleArticles): string {
   return withoutLeadingArticle(title, articles) || title.trim();
@@ -117,11 +122,11 @@ export function compareIndexedTitles(a: string, b: string, articles: TitleArticl
 }
 
 export function sortMediaByIndexedTitle(items: MediaSummary[], articles: TitleArticles): MediaSummary[] {
-  return items.map((item) => ({ item, key: titleOrderKey(item.title, articles) }))
+  return items.map((item) => ({ item, key: titleOrderKey(orderedTitle(item), articles) }))
     .sort((a, b) => compareTitleOrderKeys(a.key, b.key))
     .map(({ item }) => item);
 }
 
 export function availableAlphabetKeys(items: MediaSummary[], articles: TitleArticles): Set<AlphabetIndexKey> {
-  return new Set(items.map((item) => alphabetIndexKey(item.title, articles)));
+  return new Set(items.map((item) => alphabetIndexKey(orderedTitle(item), articles)));
 }
