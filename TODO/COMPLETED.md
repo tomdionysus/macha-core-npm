@@ -8,6 +8,11 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Artwork residues: nothing for core (checked 2026-12-24, nothing changed)
+
+- **A ref with no `url`, and an expired signed link.** Both leave only sources that need the session's token. Read in all four clients: the phone and Android TV send the header, and the web and Tizen TV fetch the bytes through `MediaApi.artwork`. So a saved playlist's old link still ends in a picture while a node answers. Read, not run, except that Tizen TV records the expired case as measured on its set.
+- **The Blob path does not teach the host preference.** Left as it is, for the reason in the code: it fetches a different URL, so it says nothing of what the platform's cache holds.
+
 ## Music library state in core (2026-12-24)
 
 Favourites, play counts and recently played, from the phone's own store (Tom, 2026-09-13: "the core should handle this"). Shape agreed with the phone.
