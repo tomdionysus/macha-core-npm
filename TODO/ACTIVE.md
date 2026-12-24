@@ -32,7 +32,7 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from the body deadline commit (2026-12-24, `dist:hash` `798a354b1680`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, the three mends of `f8d0029` and `970c02f`, and the body deadline. No device has a build with these.
+`dist` is built from `39c74a4` (2026-12-24, `dist:hash` `82346af009fa`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, the three mends of `f8d0029` and `970c02f`, and the body deadline. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
@@ -225,7 +225,7 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
   - Read 2026-12-24 and dropped, so not to be read again: `no-store` alone in the manage and other calls (the server sends no `Last-Modified`, `Expires` or `max-age` on those answers, so a cache has nothing to reuse them by); abort signals on the acquisition and manage calls (each has its own limit, and no client has asked to cancel one); the `macha-client-bandwidth:` key (already adopted into `macha.core.` on read); `ARTWORK_ENDPOINT_TIMEOUT_MS` equal to the inner limit (either one ends the attempt and the next node is asked).
   - To tell every client with its next news: a proxy's page or a broken-off body is now a failure (next node asked, then an error), where facts said "no files", server status said "playback available", cluster status gave `undefined` and sign-out said done.
   - To tell Tizen TV with the 0.98.0 news, as it uses both: `preflightHlsSource` now ends when a body stalls, and the keep-warm of a paused remux survives a fetch that hangs. Android TV, when its session starts: a readiness probe that runs out of time says so in `detail`. Both are in `dist`, on no device.
-  - Coverage measured 2026-12-24 on 1889 passing tests: statements 92.87%, branches 87.23%, functions 92.54%, lines 96.49%. The five files that were lowest are done (`COMPLETED.md`). Lowest by branch now: `src/platform` 66%, `MachaCatalogueApi` 75%, `MachaPlaybackFactsApi` 76%, `MachaManageApi` 78%.
+  - Coverage measured 2026-12-24 at `48da706`, 1901 tests: the figures and the next files are under *Resume here*. Read for faults, not for the figure.
 
 ## With the clients
 
