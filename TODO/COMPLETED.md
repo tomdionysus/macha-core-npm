@@ -16,7 +16,7 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 - One timeout covers the whole of a small answer (session, status, server, users). Catalogue, manage and acquisition answers have 30 s for the body. Files and artwork have no limit but the caller's.
 - **Breaking, in 0.24.0:** the signature of `fetchWithTimeout`, which is exported. No client calls it (searched in all four).
 
-13 new tests, all seen red first. An older artwork test expected a cancelled call to succeed when the platform answered anyway; it now expects the cancellation. Gate: 1812 tests in 96 files, type check, no-DOM check and build. Fakes only.
+13 new tests, 12 seen red first; the acquisition case first failed on a wrong method name in the test, and was not run red again once that was corrected. An older artwork test expected a cancelled call to succeed when the platform answered anyway; it now expects the cancellation. Gate: 1812 tests in 96 files, type check, no-DOM check and build. Fakes only.
 
 ## Order while every node cools, one URL normaliser, and the connection check's URL (2026-12-24)
 
