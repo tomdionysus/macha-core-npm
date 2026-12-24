@@ -108,7 +108,7 @@ describe('catalogueSortFor', () => {
 describe('orderMediaInSlices', () => {
   // Ties of every sort: years and times repeat, some are missing, and so do titles.
   const films = Array.from({ length: 600 }, (_, index) => item(
-    `film-${(index * 7) % 600}`, `${index % 3 ? '' : 'The '}Film ${index % 50}`, index % 5 ? 1990 + (index % 9) : undefined, index % 4 ? index % 11 : undefined,
+    `movie-${(index * 7) % 600}`, `${index % 3 ? '' : 'The '}Film ${index % 50}`, index % 5 ? 1990 + (index % 9) : undefined, index % 4 ? index % 11 : undefined,
   ));
 
   it.each(SEARCH_SORTS.map((sort) => sort.key))('orders by %s as orderMedia does, in many slices', async (key) => {

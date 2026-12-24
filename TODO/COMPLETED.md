@@ -8,6 +8,12 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## The fake catalogue answers any kind (2026-12-24, on `develop`, not released)
+
+`new FakeCatalogueLists(count, kinds)`: `count` titles of each kind given, films alone by default, so the phone can measure TV and Music at 50,000. Ids are now `<kind>-<position>`. It still has no sets (`parent`, `author`, `series`).
+
+Gate: 1697 tests in 92 files, typecheck, `lint:platform`, build, `dist:check`. Fakes only.
+
 ## Whole lists filed as the server files them (2026-12-24, on `develop`, not released)
 
 A title whose `sort_title` was edited sat in one place in a paged list and in another in a whole one. `MediaSummary.sortTitle` now carries it where it differs from `title`, and `orderedTitle(item)` gives the one to order and letter by. The media sorts, `sortMediaByIndexedTitle`, `availableAlphabetKeys` and the two book orders use it. Saved titles drop it. No signature changed.

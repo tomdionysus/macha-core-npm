@@ -65,6 +65,23 @@ describe('FakeCatalogueLists', () => {
     await expect(lists.page({ kind: 'movie', sort: 'added', titleFrom: 'M', limit: 1 })).rejects.toMatchObject({ status: 400, code: 'bad_query' });
   });
 
+  it('answers each kind it is given with as many titles, and any other with none', async () => {
+    const lists = new FakeCatalogueLists(500, ['show', 'album', 'artist']);
+    for (const kind of ['show', 'album', 'artist'] as const) {
+      const page = await lists.page({ kind, sort: 'title', offset: 100, limit: 20 });
+      expect(page).toMatchObject({ total: 500, offset: 100 });
+      expect(new Set(page.items.map((item) => item.kind))).toEqual(new Set([kind]));
+      await expect(lists.itemsById(page.items.map(({ id }) => id))).resolves.toEqual(page.items);
+      await expect(lists.page({ kind, sort: 'title', titleFrom: page.items[0]!.title, limit: 1 })).resolves.toMatchObject({ offset: 100 });
+    }
+    await expect(lists.page({ kind: 'movie', sort: 'title', limit: 20 })).resolves.toMatchObject({ items: [], total: 0 });
+    await expect(lists.itemsById(['movie-1', 'show-500', 'show-x', 'other'])).resolves.toEqual([]);
+    const { shards } = await lists.shards();
+    const held = (await Promise.all(shards.map(({ id }) => lists.shard(id!)))).flat();
+    expect(held).toHaveLength(1500);
+    expect(new Set(held.map(({ id }) => id)).size).toBe(1500);
+  });
+
   it('holds every title in one of 64 shards, and names a new root when it changes', async () => {
     const lists = new FakeCatalogueLists(200);
     const before = await lists.shards();
