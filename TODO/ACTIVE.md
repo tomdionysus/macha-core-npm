@@ -10,10 +10,10 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **The lead for a reaped source's replacement now has an estimate behind it** (2026-12-24): the time a create took on that node, recorded in `createOn`. Fakes only, never watched live. It leaves out carrying the first fragments, so it is short for a move to a node on a slow link: on 2026-09-23 such a figure gave 9.2 s where the race needed 14 to 20 s. A host's own `leadMs` still wins. A same-node replacement is not a cold link, so it should do better there; that is to be shown.
 
-**The player contract is built** (2026-12-24, `COMPLETED.md`), on `develop`, not in `dist`. The phone has two engines to put behind it; nothing real has run on it yet. Web, Android TV and Tizen TV (`TizenPlatform.ts:117`) will not compile against it until each renames `createPlayer()` to `playerFor(media)`, keeps its player instead of making one per call, destroys it itself, and passes the media to `prepare`.
+**The player contract is built** (2026-12-24, `COMPLETED.md`), on `develop` and in `dist`. The phone has two engines to put behind it; nothing real has run on it yet. Web, Android TV and Tizen TV (`TizenPlatform.ts:117`) will not compile against it until each renames `createPlayer()` to `playerFor(media)`, keeps its player instead of making one per call, destroys it itself, and passes the media to `prepare`.
 
 Next, in order:
-1. Rebuild `dist` once Tizen TV says no bundle is being built through the link, then `dist:check`. Tell web and Android TV of the contract when their sessions start.
+1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
 3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built. Next: the artwork residues, with the offline and cache policy seam.
 
@@ -32,7 +32,7 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from `38c1235`; the `refused` kind and the start-cost estimate (see `COMPLETED.md`) are in `src` only. The phone's APK is built and it has cleared a rebuild. One rebuild will carry these, the player contract and the music library; the phone waits on it for both; tell Tizen TV before it, as it lands under whatever bundle is being built through the link.
+`dist` is built from `c1d820c` (2026-12-24, `dist:hash` `ba839732f590`), with the `refused` kind, the start-cost estimate, the player contract and the music library. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
@@ -208,7 +208,7 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **Whether to remember that a node substituted a transcode for a remux.** Core reports it (`modeHonoured`, since 0.18.0) and asks for the remux again at each recovery. Remembering would pin one node's view of one title, so it is not built without deciding that. *(archive)*
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **Artwork**: two residues and a documented gap. *(archive)*
-- **The phone changes over to core's `MusicLibraryStore` and `MusicPlayCounter`** (built 2026-12-24, see COMPLETED; phone, once `dist` is rebuilt). It must go on loading `macha.musicLibrary.v1.` at startup until each device has run it once.
+- **The phone changes over to core's `MusicLibraryStore` and `MusicPlayCounter`** (built 2026-12-24, see COMPLETED, and in `dist`; phone). It must go on loading `macha.musicLibrary.v1.` at startup until each device has run it once.
 - **An offline and cache policy seam**, shared by the phone's downloads and the web's read-ahead. Approved, not designed. *(archive)*
 - **The low-priority register** and the coverage gaps, grouped by area. *(archive: "Low: the register", "Coverage")*
 
