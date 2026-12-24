@@ -39,7 +39,7 @@ Then, before any service is constructed:
 
 ```ts
 await hydrate();
-configureMachaHost({ storage: nativeStorage, ephemeralStorage: memoryStorage() });
+configureMachaHost({ storage: nativeStorage });
 ```
 
 Every store in the core ports as-is on top of this.
@@ -50,9 +50,9 @@ Every store in the core ports as-is on top of this.
 
 **Reads are cheap; writes are not free.** A read is a `Map` lookup; a write schedules device I/O. Anything updating at media or network frequency (a download progress callback, a playback position tick) must stay in memory and persist on a boundary such as pause, completion or backgrounding. Writing through this interface per chunk is enough to starve a multi-megabyte transfer into stalling.
 
-## Ephemeral storage
+## Secure storage
 
-`ephemeralStorage` only has to survive one run, so `memoryStorage()` is the right answer on native. There is no session-storage equivalent to bridge, and persisting it would defeat its purpose.
+The session token goes to `secureStorage` where the host supplies one, and to `storage` otherwise. It is a `StorageLike` too, so a Keychain or Keystore reached through an asynchronous library is bridged the same way: read before any service is constructed, written through behind a cache.
 
 ## Key prefixes
 

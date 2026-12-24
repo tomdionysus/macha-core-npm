@@ -46,7 +46,7 @@ import { configureMachaHost, MachaClientConfiguration } from '@machafoundation/c
 
 configureMachaHost({
   storage: persistentStorage,       // survives a restart
-  ephemeralStorage: runStorage,     // lives as long as one run
+  secureStorage: keychainStorage,   // optional: where the session token belongs
   origin: 'http://10.44.1.50:7438', // resolves server-relative URLs
 });
 

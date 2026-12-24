@@ -39,11 +39,10 @@ if (endpoints.length === 0) {
 }
 
 // 1. The host environment. A headless script has nothing to persist to, so
-//    both stores are in memory: this is exactly what a native host does
+//    its store is in memory: this is exactly what a native host does
 //    differently, and the only place the platform shows through.
 configureMachaHost({
   storage: memoryStorage(),
-  ephemeralStorage: memoryStorage(),
 });
 
 // 2. Connection state is an event bus, not a browser event. Subscribe before
