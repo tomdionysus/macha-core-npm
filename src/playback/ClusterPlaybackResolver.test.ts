@@ -1628,3 +1628,47 @@ describe("a session's node name", () => {
     expect(session.endpoint).toEqual({ id: 'http://b', baseUrl: 'http://b', name: 'corvus-fi-1' });
   });
 });
+
+describe('what a start cost, taken from the create itself', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  const transcode = (producedMs: number | undefined) => ({
+    ...wireSession('s-start'),
+    mode: 'transcode',
+    transform: { video: 'transcode', audio: 'transcode' },
+    stream: {
+      url: '/api/v1/playback/sessions/s-start/stream/t/1/index.m3u8', mime_type: 'application/vnd.apple.mpegurl', subtitle_url: null,
+      ...(producedMs === undefined ? {} : { production: { produced_ms: producedMs, producing_ms: 900, produced_age_ms: 0, producer_parked: false } }),
+    },
+  });
+
+  /** A node that answers a create after `takesMs`, which is when its first fragment exists. */
+  async function createTaking(takesMs: number, body: unknown) {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => {
+      setTimeout(() => resolve(new Response(JSON.stringify(body), { status: 201, headers: { 'Content-Type': 'application/json' } })), takesMs);
+    })));
+    const resolver = new ClusterPlaybackResolver(new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b'])));
+    const pending = resolver.resolve(media, capabilities, 0, { mode: 'transcode' });
+    await vi.advanceTimersByTimeAsync(takesMs);
+    return { resolver, session: await pending };
+  }
+
+  it('estimates the next start of that kind on that node, and on no other', async () => {
+    const { resolver, session } = await createTaking(4_000, transcode(6_000));
+    const estimate = resolver.startCostEstimate('http://a', session);
+    expect(estimate).toBeGreaterThanOrEqual(3_990);
+    expect(estimate).toBeLessThanOrEqual(4_100);
+    expect(resolver.startCostEstimate('http://b', session)).toBeUndefined();
+  });
+
+  it('says nothing of a create answered before the node had produced anything', async () => {
+    const { resolver, session } = await createTaking(200, transcode(0));
+    expect(resolver.startCostEstimate('http://a', session)).toBeUndefined();
+  });
+
+  it('says nothing where the node does not report production', async () => {
+    const { resolver, session } = await createTaking(200, transcode(undefined));
+    expect(resolver.startCostEstimate('http://a', session)).toBeUndefined();
+  });
+});

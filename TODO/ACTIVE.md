@@ -8,17 +8,19 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**The lead for a reaped source's replacement does nothing in a real client yet** (`38c1235`; found 2026-12-24). It comes from `startCostEstimate`, and nothing outside the tests calls `EndpointRegistry.recordGenerationStart`, so there is never an estimate and the lead is always 0. The fakes supplied one. Moves are the same unless the host passes `leadMs`. The pause rule in the same commit does work, a host's own lead included. A replacement is as it was before: made at the viewer's position, no worse.
+**The lead for a reaped source's replacement now has an estimate behind it** (2026-12-24): the time a create took on that node, recorded in `createOn`. Fakes only, never watched live. It leaves out carrying the first fragments, so it is short for a move to a node on a slow link: on 2026-09-23 such a figure gave 9.2 s where the race needed 14 to 20 s. A host's own `leadMs` still wins. A same-node replacement is not a cold link, so it should do better there; that is to be shown.
 
 **In progress: the three gaps in the `Platform`/`Player` contract.** Tom ruled on 2026-12-22 (the phone's `TODO/ACTIVE.md`) that the phone adopts `PlaybackCoordinator`, and that these go to core first. Checked against the code on 2026-12-24: the phone uses neither `Player` nor `PlaybackRuntime` yet; Android TV implements both as they stand (`ExpoVideoAdapter` swaps its native player inside one `Player`, and its platform tells the screen). So what core must change is to be agreed with the phone before any test is written.
 
-The phone was asked on 2026-12-24 and has not answered; no tests until it does. The proposal: (1) `PlaybackRuntime` asks the platform for a player per request, given the media, and detaches the old one, or else the phone writes one routing `Player`; (2) a player may say it needs no surface, since `play()` otherwise waits for a host without limit and music with no player screen would never start; (3) nothing for lock-screen commands, as the runtime has `setPaused`, `seek`, `seekBy` and `stop`, and next and previous belong to the host's queue.
+Agreed with the phone, 2026-12-24:
+1. `PlaybackRuntime` asks the platform for a player per request, given the media. The platform may return the same engine object each time (track-player is set up once per process), so the runtime stops an engine on detach and never destroys it. The old engine is stopped, its notification cleared, before the new one loads.
+2. A player may say it needs no surface, and the runtime then does not wait for a host. Audio needs none; video always opens the player screen.
+3. Nothing for lock-screen commands. The phone's `audioRemote.ts` is a module-level holder and goes through its root when it adopts.
 
 Next, in order:
-1. **Give core a start-cost estimate it measures itself**, so the replacement's lead works. The readiness probe stays out (Tom ruled it out). Look first at start progress (`production.producedMs`, server 0.69.0) and at what core already sees of a session starting. Test it through the real resolver and registry, not a fake's estimate. Then watch one live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-2. The gaps above, once the phone answers.
-3. Rebuild `dist` once the phone says its APK build is finished (asked), and tell Tizen TV.
-4. The rest of *Core to build or settle*, dropping what the code already does. Next to check: `look_ahead_ms`, throughput, probing a standby.
+1. Build the two above, tests first. Android TV's `createPlayer()` will be called more than once: tell it.
+2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
+3. The rest of *Core to build or settle*, dropping what the code already does. Next to check: `look_ahead_ms`, throughput, probing a standby.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -35,11 +37,16 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from `38c1235`; the `refused` kind (see `COMPLETED.md`) is in `src` and not in `dist`. The phone is building a production APK on it and was promised word before the next rebuild. Tell the phone and Tizen TV before a rebuild: it lands under whatever bundle is being built through the link.
+`dist` is built from `38c1235`; the `refused` kind and the start-cost estimate (see `COMPLETED.md`) are in `src` only. The phone's APK is built and it has cleared a rebuild. One rebuild will carry these and the player contract; tell Tizen TV before it, as it lands under whatever bundle is being built through the link.
+
+Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 Decisions, with reasons:
+- A start's cost is the time its create took, and only creates count: a replacement is always a create, planning included, and a PATCH may start nothing. A create stating no production is not a sample. The media is never asked (Tom, 2026-09-23).
+- With no recent sample the last old one is used. A session is reaped only after an idle window as long as the 30 minute evidence limit, so its replacement would otherwise never have one.
+- One player per request from the platform, not one routing `Player` per host: `holdsThroughLead` and `needsProducedSource` belong to an engine, and an idle engine's events cannot leak.
 - A node that answered with any status is never `transport`. The kind is corrected in core, not guarded in each client, since the web and the phone both read it.
 - A replacement's lead never passes the buffer left less `REPLACEMENT_JOIN_MARGIN_MS` (2 s, a guess): a dead source fetches nothing, so a later start would never be reached. A lead cut short this way still gives the node most of its start time.
 - No lead for a paused viewer, whoever asks, a host's own `leadMs` included: the old picture never plays up to the new start, so it is a skip forward. One who pauses while it is being made is asked for again at their own position.

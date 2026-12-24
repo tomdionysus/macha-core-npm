@@ -20,8 +20,13 @@ describe('generation start evidence', () => {
     expect(registry.generationStartEstimate('http://b', 'video-copy')).toBeUndefined();
     expect(registry.generationStartEstimate('http://a', 'video-transcode')).toBeUndefined();
 
+    // Too old to compare, the last one still stands: a session is reaped only
+    // after an idle window as long as this limit, so its replacement would
+    // otherwise never find the sample its own start left.
     now += GENERATION_START_EVIDENCE_TTL_MS + 1;
-    expect(registry.generationStartEstimate('http://b', 'video-transcode')).toBeUndefined();
+    expect(registry.generationStartEstimate('http://b', 'video-transcode')).toBe(9_000);
+    registry.recordGenerationStart('http://b', 'video-transcode', 7_000);
+    expect(registry.generationStartEstimate('http://b', 'video-transcode')).toBe(7_000);
   });
 
   it('keeps a bounded window, and refuses a value that would become a nonsense lead', () => {

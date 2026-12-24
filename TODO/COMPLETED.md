@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Core measures what a start costs (2026-12-24)
+
+`createOn` records how long a create took, when the node states it has produced something, and `startCostEstimate` reads it. Past the 30 minute limit the last sample still stands. Two tests seen red (no estimate after a 4 s create; none past the limit), two guards on creates that say nothing. Full suite, typecheck and `lint:platform` all exit 0. Fakes only.
+
 ## Two archived faults found already mended (checked 2026-12-24, nothing changed)
 
 - **The 5.2 s stall at `source-activate`.** Core defers the swap (Tom, 2026-09-17) and the web prepares the replacement on a second element. The web watched a reaped session cut over with 1,257 samples at 100 ms and no stall (its `TODO/COMPLETED.md`). A player that cannot hold two sources still empties its buffer.

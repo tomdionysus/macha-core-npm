@@ -165,8 +165,8 @@ export const GENERATION_START_SAMPLES = 5;
  *
  * A node's start cost moves with its load: another viewer's transcode on the
  * same box is the difference between the two figures the web client measured
- * on gbni-1. Old samples describe a load that has gone, so they are dropped
- * rather than averaged in. Thirty minutes is a guess at "recent", not a server
+ * on gbni-1. Old samples describe a load that has gone, so they are not
+ * compared with recent ones, and the last is used only where there is no other. Thirty minutes is a guess at "recent", not a server
  * figure; nothing on the wire says how long contention lasts.
  */
 export const GENERATION_START_EVIDENCE_TTL_MS = 30 * 60_000;
@@ -1071,11 +1071,11 @@ export class EndpointRegistry {
   /**
    * Record how long a generation start took on this node.
    *
-   * **Nothing feeds this yet.** Core measured it with a `bytes=0-0` readiness
-   * probe until Tom ruled that out on 2026-09-23; where the figure comes from
-   * instead is with the server. Kept because it is where that figure lands and
-   * what `moveTo`'s estimate reads. Anything non-finite or negative is refused
-   * rather than stored, because it would become a lead.
+   * Fed by the time a create took to answer, since the node answers one once
+   * its first fragment exists; the media is never asked (Tom, 2026-09-23). It
+   * does not cover carrying that fragment to the player, so it reads short for
+   * a node on a slow link. Anything non-finite or negative is refused rather
+   * than stored, because it would become a lead.
    */
   recordGenerationStart(endpointIdValue: string, kind: GenerationStartKind, ms: number): void {
     if (!Number.isFinite(ms) || ms < 0) return;
@@ -1085,7 +1085,8 @@ export class EndpointRegistry {
   }
 
   /**
-   * The longest recent start of this kind on this node, or undefined.
+   * The longest recent start of this kind on this node; failing a recent one,
+   * the last there was; or undefined.
    *
    * **The longest, not the mean,** because the two ways of being wrong cost
    * differently. Estimating long makes a move ask for a generation further
@@ -1094,15 +1095,20 @@ export class EndpointRegistry {
    * and a node that produces at no better than realtime never catches up: the
    * freeze this exists to prevent.
    *
-   * **Undefined means unknown, never zero.** A node with no recent start of this
+   * **An old sample beats none.** A session is reaped for idling only after a
+   * window as long as the evidence limit, so the replacement of one would never
+   * find the sample its own start left.
+   *
+   * **Undefined means unknown, never zero.** A node with no start of this
    * kind gets no estimate, and a move there behaves as it did before this
    * existed, because a figure borrowed from another node would be describing a
    * different machine.
    */
   generationStartEstimate(endpointIdValue: string, kind: GenerationStartKind): number | undefined {
     const cutoff = this.now() - GENERATION_START_EVIDENCE_TTL_MS;
-    const recent = (this.generationStarts.get(`${endpointIdValue}|${kind}`) ?? []).filter((sample) => sample.at >= cutoff);
-    return recent.length === 0 ? undefined : Math.max(...recent.map((sample) => sample.ms));
+    const samples = this.generationStarts.get(`${endpointIdValue}|${kind}`) ?? [];
+    const recent = samples.filter((sample) => sample.at >= cutoff);
+    return recent.length === 0 ? samples.at(-1)?.ms : Math.max(...recent.map((sample) => sample.ms));
   }
 
   recordSuccess(endpointIdValue: string): void {

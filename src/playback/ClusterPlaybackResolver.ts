@@ -937,6 +937,7 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     // budget over it would abandon a slow node still decoding: fi-1 takes 9
     // to 12 s for a 4K transcode seek, progressing every second.
     const asyncStart = asyncStartFor(stated);
+    const startedAt = machaHost().now();
     const deadlineMs = attemptTimeoutMs === undefined || asyncStart
       ? undefined
       : (stated ? generationAttemptBudgetMs(stated) : attemptTimeoutMs);
@@ -952,6 +953,13 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
         (late) => this.releaseGenerationAdmittedLate(endpoint, resolver, late),
       )
       : await request;
+    // A create answers once its first fragment exists, so how long it took is
+    // what the start cost. One that states no production, or none yet, answered
+    // for some other reason and says nothing about it.
+    const startKind = generationStartKind(session);
+    if (startKind && (session.production?.producedMs ?? 0) > 0) {
+      this.registry.recordGenerationStart(endpoint.id, startKind, machaHost().now() - startedAt);
+    }
     // Hand the host the same figures core just bounded itself by, so the two
     // layers cannot disagree about what this node will wait for. Attached here
     // rather than in `mapSession` because only this layer knows which endpoint
