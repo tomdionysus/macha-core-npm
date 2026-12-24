@@ -1,5 +1,5 @@
 import { extentAvailability } from './availability.js';
-import { mergeRequestHeaders, normalizeBaseUrl, queryString, readResponseBody } from './httpCompat.js';
+import { fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString, withResponseBody } from './httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
 import { parseErrorEnvelope } from './errorEnvelope.js';
 import { MachaApiError } from './MachaCatalogueApi.js';
@@ -80,6 +80,16 @@ function mapOperations(value: unknown, streams: readonly MediaTechnicalStream[])
   };
 }
 
+/**
+ * How long one node has to answer a facts lookup, body included. A node
+ * probes an item's files one after another, each for up to its
+ * `probe_timeout_ms`, 20 s unless configured. It does not state that figure,
+ * and the lookup does not know how many files there are, so this is one
+ * file's probe at the default and 4 s of transport: a guess. An item with
+ * several slow files can outlast it, and then the next node is asked.
+ */
+export const FACTS_TIMEOUT_MS = 24_000;
+
 export class MachaPlaybackFactsApi implements PlaybackFactsApi {
   private readonly baseUrl: string;
 
@@ -98,12 +108,13 @@ export class MachaPlaybackFactsApi implements PlaybackFactsApi {
     ]);
     if (!query) throw new MachaApiError('Playback facts need an item id or a media id.', 400, 'invalid_request');
 
-    const response = await this.auth.fetch(`${this.baseUrl}/api/v1/playback/media?${query}`, {
-      method: 'GET',
-      headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }),
-      signal,
-    });
-    const { body } = await readResponseBody(response);
+    const { response, body } = await fetchWithTimeout(
+      (url, init) => this.auth.fetch(url, init ?? {}),
+      `${this.baseUrl}/api/v1/playback/media?${query}`,
+      { method: 'GET', headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }), signal },
+      FACTS_TIMEOUT_MS,
+      withResponseBody,
+    );
     if (!response.ok) {
       const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
       throw new MachaApiError(`Macha playback facts failed: ${parsed.message}`, response.status, parsed.code, parsed.detail);

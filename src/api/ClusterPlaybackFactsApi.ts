@@ -4,6 +4,7 @@ import { failureBlamesEndpoint, noEndpointError, retryableEndpointFailure } from
 import { MachaPlaybackFactsApi } from './MachaPlaybackFactsApi.js';
 import type { PlaybackFactsApi, PlaybackFactsReport, PlaybackMediaFacts } from './PlaybackFactsApi.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
+import { MachaRequestTimeoutError } from './serverConnection.js';
 import { abortError } from '../errors.js';
 
 /**
@@ -78,14 +79,15 @@ export class ClusterPlaybackFactsApi implements PlaybackFactsApi {
   async factsReport(ref: { itemId?: string; mediaId?: string }, signal?: AbortSignal): Promise<PlaybackFactsReport> {
     // Retried while the walk fails for a reason a moment may cure. A `404`
     // from every node is an answer (the media is not there), and a refusal
-    // no node would change is final, so neither is retried.
+    // no node would change is final, so neither is retried. Nor is a walk
+    // that ended in a timeout: that was no blip, and a start is waiting.
     for (let retry = 0; ; retry += 1) {
       try {
         return await this.walk(ref, signal);
       } catch (error) {
         const wait = FACTS_RETRY_DELAYS_MS[retry];
         const status = (error as { status?: unknown }).status;
-        if (wait === undefined || signal?.aborted || status === 404 || !retryableEndpointFailure(error)) throw error;
+        if (wait === undefined || signal?.aborted || status === 404 || error instanceof MachaRequestTimeoutError || !retryableEndpointFailure(error)) throw error;
         await delay(wait, signal);
       }
     }

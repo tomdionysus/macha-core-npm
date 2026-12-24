@@ -191,3 +191,18 @@ describe('a facts lookup that fails for a moment', () => {
   });
 });
 
+
+describe('a facts lookup no node answers', () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('asks each node once and fails, since a start is waiting on it', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(() => new Promise<Response>(() => undefined));
+    vi.stubGlobal('fetch', fetchMock);
+    const lookup = new ClusterPlaybackFactsApi(new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']))).facts({ itemId: 'movie:1' });
+    const failed = expect(lookup).rejects.toMatchObject({ name: 'MachaRequestTimeoutError' });
+    await vi.advanceTimersByTimeAsync(300_000);
+    await failed;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

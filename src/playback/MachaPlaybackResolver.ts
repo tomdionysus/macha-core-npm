@@ -1,5 +1,5 @@
-import { DEFAULT_REQUEST_TIMEOUT_MS, mergeRequestHeaders, normalizeBaseUrl, queryString } from '../api/httpCompat.js';
-import { MachaConnectionError } from '../api/serverConnection.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString } from '../api/httpCompat.js';
+import { MachaRequestTimeoutError } from '../api/serverConnection.js';
 import { abortError } from '../errors.js';
 import { segmentContainer } from './choosePlaybackInstruction.js';
 import type { PlaybackProduction } from './streamProtocol.js';
@@ -7,7 +7,8 @@ import { NO_AUTH, type AuthenticatedFetch } from '../api/SessionManager.js';
 import { createClientLogger } from '../diagnostics/ClientLog.js';
 import { parseErrorEnvelope } from '../api/errorEnvelope.js';
 import type { MediaSummary, PlaybackCapabilities, PlaybackMode, PlaybackSource } from '../types.js';
-import { ENDPOINT_TRANSPORT_ALLOWANCE_MS } from './PlaybackResolver.js';
+import { awaitWithEndpointDeadline } from './endpointDeadline.js';
+import { ENDPOINT_TRANSPORT_ALLOWANCE_MS, generationAttemptBudgetMs } from './PlaybackResolver.js';
 import type {
   PlaybackOptions,
   PlaybackPreferencesUpdate, PlaybackTransform,
@@ -695,7 +696,7 @@ export class MachaPlaybackResolver implements PlaybackResolver {
       // path. A non-conforming server response is surfaced immediately so the
       // cluster resolver can recover on another endpoint rather than polling it.
       try {
-        const accepted = await this.request<WireSession>(
+        const creating = this.request<WireSession>(
           `/api/v1/playback/sessions?${queryString([['idempotency_key', key], ['start', options.asyncStart ? 'async' : undefined]])}`,
           {
             method: 'POST',
@@ -703,6 +704,13 @@ export class MachaPlaybackResolver implements PlaybackResolver {
             signal,
           },
         );
+        // A blocking create is bounded by the caller, which knows the node.
+        const accepted = options.asyncStart
+          ? await awaitWithEndpointDeadline(creating, options.answerTimeoutMs ?? generationAttemptBudgetMs(), (late) => {
+            this.log.warn('session-accepted-after-deadline', { sessionId: late.session_id });
+            void this.stop(late.session_id).catch(() => undefined);
+          })
+          : await creating;
         const wire = accepted.start && accepted.start.stage !== 'ready' && options.asyncStart
           ? await this.followCreate(accepted, options)
           : accepted;
@@ -771,7 +779,7 @@ export class MachaPlaybackResolver implements PlaybackResolver {
     const noProgressMs = (options.asyncStart?.noProgressMs ?? 15_000) + ENDPOINT_TRANSPORT_ALLOWANCE_MS;
     const waitMs = Math.min(START_LONG_POLL_MS, options.asyncStart?.waitMaxMs ?? START_LONG_POLL_MS);
     const path = `/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`;
-    const abandon = () => this.request<void>(kind === 'start' ? path : `${path}/pending`, { method: 'DELETE' }).catch(() => undefined);
+    const abandon = () => this.request<void>(kind === 'start' ? path : `${path}/pending`, { method: 'DELETE' }, DEFAULT_REQUEST_TIMEOUT_MS).catch(() => undefined);
     let current = first;
     let lastChangeAt = machaHost().now();
     for (;;) {
@@ -785,15 +793,12 @@ export class MachaPlaybackResolver implements PlaybackResolver {
           START_NO_PROGRESS_CODE,
         );
       }
-      const controller = new AbortController();
-      const onAbort = () => controller.abort();
-      options.signal?.addEventListener('abort', onAbort);
-      const timer = setTimeout(() => controller.abort(), waitMs + DEFAULT_REQUEST_TIMEOUT_MS);
       let answer: WireSession | undefined;
       try {
         answer = await this.request<WireSession>(
           `${path}?${queryString([['after', String(current.progress_seq)], ['wait_ms', String(waitMs)]])}`,
-          { signal: controller.signal },
+          { signal: options.signal },
+          waitMs + DEFAULT_REQUEST_TIMEOUT_MS,
         );
       } catch (error) {
         if (options.signal?.aborted) {
@@ -802,10 +807,7 @@ export class MachaPlaybackResolver implements PlaybackResolver {
         }
         // Our own limit on the long-poll: no answer, asked again. Anything
         // else is the node's answer and the caller's to classify.
-        if (!controller.signal.aborted) throw error;
-      } finally {
-        clearTimeout(timer);
-        options.signal?.removeEventListener('abort', onAbort);
+        if (!(error instanceof MachaRequestTimeoutError)) throw error;
       }
       if (!answer) continue;
       const next = kind === 'start' ? answer.start : answer.pending?.start;
@@ -825,10 +827,15 @@ export class MachaPlaybackResolver implements PlaybackResolver {
     }
   }
 
+  /** The last change asked of each session here, so that a late answer to an older one drops nothing. */
+  private readonly latestChanges = new Map<string, symbol>();
+
   async update(sessionId: string, update: PlaybackUpdate, signal?: AbortSignal, options: PlaybackRequestOptions = {}): Promise<PlaybackSession> {
     this.log.info('session-update', { sessionId, update });
     // The same safety net as `resolve`: a PATCH is held to the same choices.
     const answered = new Set<string>();
+    const change = Symbol('change');
+    this.latestChanges.set(sessionId, change);
     let sent = update.preferences;
     for (;;) {
       const body: Record<string, unknown> = {};
@@ -837,10 +844,18 @@ export class MachaPlaybackResolver implements PlaybackResolver {
       if (update.seekMs !== undefined) body.seek_ms = Math.max(0, Math.round(update.seekMs));
       if (update.mediaId !== undefined) body.media_id = update.mediaId;
       try {
-        const accepted = await this.request<WireSession>(
-          `/api/v1/playback/sessions/${encodeURIComponent(sessionId)}${options.asyncStart ? '?start=async' : ''}`,
+        const path = `/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`;
+        const changing = this.request<WireSession>(
+          `${path}${options.asyncStart ? '?start=async' : ''}`,
           { method: 'PATCH', body: JSON.stringify(body), signal },
         );
+        const accepted = await awaitWithEndpointDeadline(changing, options.answerTimeoutMs ?? generationAttemptBudgetMs(), (late) => {
+          // Nobody waits for this change now. One the node is still preparing
+          // is dropped, unless a newer change has replaced it there.
+          if (!late.pending || this.latestChanges.get(sessionId) !== change) return;
+          this.log.warn('change-accepted-after-deadline', { sessionId });
+          void this.request<void>(`${path}/pending`, { method: 'DELETE' }, DEFAULT_REQUEST_TIMEOUT_MS).catch(() => undefined);
+        });
         // A change the node prepares while the current generation plays on
         // (0.69.0); subtitle-only and direct changes answer as before.
         const wire = accepted.pending?.start && options.asyncStart
@@ -860,12 +875,13 @@ export class MachaPlaybackResolver implements PlaybackResolver {
 
   async stop(sessionId: string, options: PlaybackStopOptions = {}): Promise<void> {
     this.log.info('session-stop', { sessionId, keepalive: options.keepalive ?? false });
+    this.latestChanges.delete(sessionId);
     if (options.keepalive) this.closeBySignedUrl(sessionId, options.streamUrl);
     try {
       await this.request<void>(`/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE',
         keepalive: options.keepalive,
-      });
+      }, DEFAULT_REQUEST_TIMEOUT_MS);
       this.log.info('session-stopped', { sessionId, keepalive: options.keepalive ?? false });
     } catch (error) {
       // Session expiry and explicit cleanup are equivalent from the client's point of view.
@@ -931,19 +947,12 @@ export class MachaPlaybackResolver implements PlaybackResolver {
    * longer holds it. Bounded like `sessionAlive`, and for the same reason.
    */
   async read(sessionId: string): Promise<PlaybackSession | undefined> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SESSION_LIVENESS_TIMEOUT_MS);
     try {
-      const wire = await this.request<WireSession>(`/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`, { signal: controller.signal });
+      const wire = await this.request<WireSession>(`/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`, {}, SESSION_LIVENESS_TIMEOUT_MS);
       return this.mapSession(wire);
     } catch (error) {
       if (error instanceof MachaPlaybackError && error.status === 404) return undefined;
-      if (controller.signal.aborted) {
-        throw new MachaConnectionError(`Session ${sessionId} unanswered within ${SESSION_LIVENESS_TIMEOUT_MS} ms.`);
-      }
       throw error;
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -954,12 +963,10 @@ export class MachaPlaybackResolver implements PlaybackResolver {
     // long as the platform lets a connection hang. It sits in front of a
     // failover now, so that wait would be the viewer's.
     if (signal?.aborted) throw signal.reason ?? abortError('Session liveness check cancelled.');
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), SESSION_LIVENESS_TIMEOUT_MS);
-    const cancel = (): void => controller.abort();
-    signal?.addEventListener('abort', cancel, { once: true });
     try {
-      await this.request<WireSession>(`/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`, { signal: controller.signal });
+      // A timeout is typed as one: "could not find out", which the caller
+      // treats as no answer, never as the session being gone.
+      await this.request<WireSession>(`/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`, { signal }, SESSION_LIVENESS_TIMEOUT_MS);
       this.log.debug('session-alive', { sessionId });
       return true;
     } catch (error) {
@@ -968,15 +975,7 @@ export class MachaPlaybackResolver implements PlaybackResolver {
         return false;
       }
       if (signal?.aborted) throw signal.reason ?? abortError('Session liveness check cancelled.');
-      // A typed timeout rather than the abort: "could not find out", which the
-      // caller already treats as no answer, never as the session being gone.
-      if (controller.signal.aborted) {
-        throw new MachaConnectionError(`Session ${sessionId} liveness unanswered within ${SESSION_LIVENESS_TIMEOUT_MS} ms.`);
-      }
       throw error;
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', cancel);
     }
   }
 
@@ -1114,7 +1113,12 @@ export class MachaPlaybackResolver implements PlaybackResolver {
     throw new Error(`Cannot absolutize the stream URL "${path}": no node base URL and no host origin.`);
   }
 
-  private async request<T>(path: string, init: RequestInit): Promise<T> {
+  /**
+   * One call to the node, its body read. Without `timeoutMs` it has no limit
+   * of its own: a create or a change, which is not cancelled when the wait
+   * for it ends, so the caller bounds the wait.
+   */
+  private async request<T>(path: string, init: RequestInit, timeoutMs?: number): Promise<T> {
     const requestId = ++this.requestSequence;
     const method = init.method ?? 'GET';
     const started = machaHost().now();
@@ -1124,34 +1128,11 @@ export class MachaPlaybackResolver implements PlaybackResolver {
     });
     this.log.debug('http-request', { requestId, method, path, body: this.parseRequestBody(init.body) });
     try {
-      const response = await this.auth.fetch(`${this.baseUrl}${path}`, { ...init, headers });
-      const elapsedMs = Math.round((machaHost().now() - started) * 10) / 10;
-      this.log.debug('http-response', {
-        requestId,
-        method,
-        path,
-        status: response.status,
-        statusText: response.statusText,
-        elapsedMs,
-        contentType: response.headers.get('content-type'),
-        contentLength: response.headers.get('content-length'),
-        retryAfter: response.headers.get('retry-after'),
-      });
-      if (!response.ok) await this.throwResponseError(response, { requestId, method, path, elapsedMs });
-      if (response.status === 204) return undefined as T;
-      const body = await response.json() as unknown;
-      if (response.status === 202) {
-        const parsed = parseErrorEnvelope(body, 'Playback profile is pending.');
-        if (parsed.code === 'profile_pending') {
-          throw new MachaPlaybackError(
-            `Macha playback request pending: ${parsed.message}`,
-            response.status,
-            parsed.code,
-            retryAfterMs(response.headers.get('retry-after')),
-          );
-        }
-      }
-      return body as T;
+      const url = `${this.baseUrl}${path}`;
+      const read = (response: Response) => this.readAnswer<T>(response, { requestId, method, path, started });
+      return timeoutMs === undefined
+        ? await read(await this.auth.fetch(url, { ...init, headers }))
+        : await fetchWithTimeout((to, bounded) => this.auth.fetch(to, bounded ?? {}), url, { ...init, headers }, timeoutMs, read);
     } catch (error) {
       if (!(error instanceof MachaPlaybackError)
         && !(error && typeof error === 'object' && (error as { name?: unknown }).name === 'AbortError')) {
@@ -1165,6 +1146,39 @@ export class MachaPlaybackResolver implements PlaybackResolver {
       }
       throw error;
     }
+  }
+
+  private async readAnswer<T>(
+    response: Response,
+    { requestId, method, path, started }: { requestId: number; method: string; path: string; started: number },
+  ): Promise<T> {
+    const elapsedMs = Math.round((machaHost().now() - started) * 10) / 10;
+    this.log.debug('http-response', {
+      requestId,
+      method,
+      path,
+      status: response.status,
+      statusText: response.statusText,
+      elapsedMs,
+      contentType: response.headers.get('content-type'),
+      contentLength: response.headers.get('content-length'),
+      retryAfter: response.headers.get('retry-after'),
+    });
+    if (!response.ok) await this.throwResponseError(response, { requestId, method, path, elapsedMs });
+    if (response.status === 204) return undefined as T;
+    const body = await response.json() as unknown;
+    if (response.status === 202) {
+      const parsed = parseErrorEnvelope(body, 'Playback profile is pending.');
+      if (parsed.code === 'profile_pending') {
+        throw new MachaPlaybackError(
+          `Macha playback request pending: ${parsed.message}`,
+          response.status,
+          parsed.code,
+          retryAfterMs(response.headers.get('retry-after')),
+        );
+      }
+    }
+    return body as T;
   }
 
   private parseRequestBody(body: BodyInit | null | undefined): unknown {

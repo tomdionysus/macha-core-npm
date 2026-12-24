@@ -407,6 +407,12 @@ export interface PlaybackRequestOptions {
    * status. Failure is no progress for `noProgressMs`, not elapsed time.
    */
   asyncStart?: { noProgressMs: number; waitMaxMs?: number };
+  /**
+   * How long the node may take to answer a change, or to accept an
+   * `asyncStart` create; what follows an acceptance is judged by progress.
+   * The cluster resolver sets this from the node's status.
+   */
+  answerTimeoutMs?: number;
 }
 
 export interface PlaybackResolver {

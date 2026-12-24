@@ -18,6 +18,7 @@ import {
   generationAttemptBudgetMs,
   segmentHoldMs,
 } from './PlaybackResolver.js';
+import { awaitWithEndpointDeadline } from './endpointDeadline.js';
 import { machaHost } from '../runtime/host.js';
 import type {
   PlaybackPreferencesUpdate,
@@ -47,47 +48,6 @@ interface OwnedSession {
   endpoint: MachaEndpoint;
   resolver: MachaPlaybackResolver;
   nodeSessionId: string;
-}
-
-/**
- * Bounds the wait on one generation attempt, and hands back anything that
- * arrives after the deadline so the caller can dispose of it.
- *
- * The deadline abandons only the local wait: the HTTP operation is left
- * running and observed rather than cancelled, because a client-cancelled POST
- * tells the node nothing about whether it should keep the work. That is why
- * `onAbandoned` has to exist: a request left running is a request that can
- * still succeed, and a success nobody is waiting for is a session nobody will
- * ever close.
- */
-function awaitWithEndpointDeadline<T>(
-  request: Promise<T>,
-  timeoutMs: number,
-  onAbandoned: (value: T) => void,
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const finish = (callback: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      callback();
-    };
-    const timeout = setTimeout(() => finish(() => reject(Object.assign(
-      new Error(`Playback generation attempt exceeded ${timeoutMs} ms.`),
-      { status: 504, code: 'client_endpoint_deadline' },
-    ))), timeoutMs);
-    request.then(
-      (value) => {
-        if (settled) {
-          onAbandoned(value);
-          return;
-        }
-        finish(() => resolve(value));
-      },
-      (error) => finish(() => reject(error)),
-    );
-  });
 }
 
 /** Creates disposable playback generations on any suitable bootstrap endpoint. */
@@ -941,9 +901,12 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     const deadlineMs = attemptTimeoutMs === undefined || asyncStart
       ? undefined
       : (stated ? generationAttemptBudgetMs(stated) : attemptTimeoutMs);
+    // Only the wait for the node to take the request: a node that says nothing
+    // at all reports no progress to judge it by.
+    const answerTimeoutMs = this.answerTimeoutMs(stated);
     const request = resolver.resolve(media, capabilities, seekMs, preferences, {
       idempotencyKey,
-      ...(asyncStart ? { asyncStart } : {}),
+      ...(asyncStart ? { asyncStart, answerTimeoutMs } : {}),
       ...(onStartProgress ? { onStartProgress } : {}),
     });
     const session = deadlineMs
@@ -985,13 +948,20 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     return session;
   }
 
+  /** How long this node may take to answer a create or a change. */
+  private answerTimeoutMs(stated: EndpointPlaybackBudgets | undefined): number {
+    return stated ? generationAttemptBudgetMs(stated) : this.generationAttemptTimeoutMs;
+  }
+
   async update(sessionId: string, update: PlaybackUpdate, signal?: AbortSignal, options: PlaybackRequestOptions = {}): Promise<PlaybackSession> {
     const owned = this.sessions.get(sessionId);
     if (!owned) throw unknownGeneration(sessionId);
     try {
-      const asyncStart = asyncStartFor(this.registry.playbackBudgets(owned.endpoint.id));
+      const stated = this.registry.playbackBudgets(owned.endpoint.id);
+      const asyncStart = asyncStartFor(stated);
       const session = await owned.resolver.update(owned.nodeSessionId, update, signal, {
         ...options,
+        answerTimeoutMs: this.answerTimeoutMs(stated),
         ...(asyncStart ? { asyncStart } : {}),
       });
       const nodeSessionId = session.sessionId;

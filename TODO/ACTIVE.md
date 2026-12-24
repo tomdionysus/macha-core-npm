@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too, and the phone has checked its types and tests against them; it adopts them after its launch work. In hand: the low register (below). Its coordinator entries (`08f2ffd`) and all those read and found real are done (`1954f43`, `f8d0029`, `970c02f`, and the body deadline). In progress: the playback calls with no limit (low register, below). Then the rest of *Not yet read*; each fixed only if real and with a test seen red. Then the coverage gaps.
+3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too, and the phone has checked its types and tests against them; it adopts them after its launch work. In hand: the low register (below). Its coordinator entries (`08f2ffd`) and all those read and found real are done (`1954f43`, `f8d0029`, `970c02f`, and the body deadline). The playback calls with no limit are bounded too (2026-12-24, `COMPLETED.md`). Next is the rest of *Not yet read*; each fixed only if real and with a test seen red. Then the coverage gaps.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -223,14 +223,6 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
   - Still there: `ARTWORK_ENDPOINT_TIMEOUT_MS` equals the inner request timeout; `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.
   - Read, real, not mended: none.
   - Read, to be judged: a failed probe cools a node for 0.5 s and the next probe is 10 s away, so it is ready again long before it is asked. `lapsed` now covers a node that goes on failing.
-  - **In progress: playback calls with no limit** (read 2026-12-24, real, nothing fixed). `MachaPlaybackResolver.request` and `MachaPlaybackFactsApi` are not always bounded by their callers:
-    - a `start=async` create has no limit on its answer, so a silent node holds a start or failover and the next node is never asked;
-    - the facts lookup has none, headers or body, and a start waits on it;
-    - the `PATCH` in `update` has only the caller's signal, async or not (the coordinator's mutation loop was not fully read);
-    - the `DELETE` in `stop`, and `abandon()` inside `followStart`, have none;
-    - the long-poll, `read` and `sessionAlive` have timers that act only through the abort signal, so a platform that ignores it is not covered.
-    - Tests: `src/playback/answerDeadlines.test.ts`, uncommitted, 10 cases, all fail. Seven fail for the hole itself. The three change (`PATCH`) cases fail in their setup, on a fixture lacking a field the session mapping reads (`reading 'map'`), so they are not yet seen red: mend `wire()` first.
-    - Leaning, not decided: bound the wait for a create's or change's first answer by `generationAttemptBudgetMs`, and close or drop (`DELETE .../pending`) one admitted late; `stop` and `abandon` by `DEFAULT_REQUEST_TIMEOUT_MS`. Open: the facts limit. The node probes an item's files one after another, up to `probe_timeout_ms` (20 s by default) each, and the request does not know the file count.
   - Not yet read: an error body on the file and artwork routes, which has no limit but the caller's (cluster artwork has its own 8 s); abort signals on the acquisition calls (the manage calls take none, read 2026-12-24); `no-store` alone in `MachaManageApi.ts`, where whether the server's answers can be reused from a cache is not checked; the `macha-client-bandwidth:` key. The other hyphenated keys have moved, with the old names adopted on read (`configuration.ts:11`).
   - Coverage measured 2026-12-24 on 1739 passing tests: statements 91.65%, branches 86.01%, functions 90.21% (2026-09-20: 94.99, 86.45, 93.12). Lowest by branch: `UsersApi` 44%, `ClusterStatusRouter` 60%, `ClusterAcquisitionApi` 67% (functions 14%), `hlsWalk` 70%, `books` 71%.
 

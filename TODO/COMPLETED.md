@@ -8,6 +8,17 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Playback calls: every one has a limit (2026-12-24)
+
+Read and found real: a node that never answers could hold a `start=async` create, a change, a close, an abandoned start and a facts lookup for ever, so a start or failover never reached the next node.
+
+- **Create (`start=async`) and change:** the wait for the node's first answer is `generationAttemptBudgetMs`, its stated startup time and 4 s. What follows an acceptance is still judged by progress alone, since an elapsed limit over a whole start gave up on slow nodes that were working. Only the wait ends, as for a blocking create: a create accepted late is closed, and a change accepted late is dropped (`DELETE .../pending`) unless a newer change has been asked of that session.
+- **Closes:** 8 s (`DEFAULT_REQUEST_TIMEOUT_MS`), so the failed-session ladder can try again.
+- **`read`, `sessionAlive` and the long-poll:** the same figures as before, now kept by core even where the platform ignores the abort signal.
+- **Facts:** 24 s a node (`FACTS_TIMEOUT_MS`), one file's default probe and transport. **A guess:** a node probes an item's files in turn, does not state its probe time, and the lookup does not know the file count, so an item with several slow files can outlast it. The next node is then asked. A walk that ends in a timeout is not retried, because a start is waiting on it.
+
+12 new tests, 11 in `answerDeadlines.test.ts`: ten seen red without the change; the late answer to an older change, and the facts walk that is not retried, each seen red with its guard taken out. Gate: 1824 tests in 97 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## A deadline for bodies (2026-12-24)
 
 `fetchWithTimeout` stopped its timer, and stopped hearing the caller's abort, when the headers arrived, and every API read its body afterwards. A node that stalled mid-body left the call waiting for ever with no failover, the session mint included, and leaving a page did not stop a book that was downloading.

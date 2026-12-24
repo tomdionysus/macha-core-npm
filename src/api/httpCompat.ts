@@ -8,8 +8,8 @@ export type HeaderValues = Record<string, string | undefined>;
  * Applies to every request in the cluster status/catalogue/routing layer, and
  * to session minting and validation, which are not part of that layer, but
  * are the one path the whole application waits on, so an unbounded one there
- * stalls every request behind it. Playback/streaming transfers are exempt and
- * manage their own deadlines.
+ * stalls every request behind it. A playback create or change is bounded by the
+ * node's own startup budget instead, and media transfers by the player.
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 8_000;
 
