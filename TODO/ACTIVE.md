@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Next: design the offline and cache policy seam. Read the phone's `src/downloads/DownloadManager.ts` and `src/state/downloads.ts`, and the web's `public/macha-direct-play-sw.js` and `src/platform/WebPlatform.ts`; settle for each constant whether it is a rule (shared) or a tuning (per host); then propose the shape to the phone before writing a test. Nothing of it is started.
+3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Next: downloads in core (below). The shape is proposed to the phone; write the tests once it answers.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -208,7 +208,12 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **Whether to remember that a node substituted a transcode for a remux.** Core reports it (`modeHonoured`, since 0.18.0) and asks for the remux again at each recovery. Remembering would pin one node's view of one title, so it is not built without deciding that. *(archive)*
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **The phone changes over to core's `MusicLibraryStore` and `MusicPlayCounter`** (built 2026-12-24, see COMPLETED, and in `dist`; phone). It must go on loading `macha.musicLibrary.v1.` at startup until each device has run it once.
-- **An offline and cache policy seam**, shared by the phone's downloads and the web's read-ahead. Approved by Tom (2026-09-13), not designed. Common to both: content-addressed identity as the key, the original bytes, a bounded frontier, and a failed speculative read that ends nothing (core's `subscribeDegradation` already says that). The transfer itself is never shared. *(archive)*
+- **Downloads in core** (Tom, asked here, 2026-12-24: "Downloads only"). This replaces the shared offline and cache policy he approved on 2026-09-13. Reason: read side by side, the phone's downloads (whole files on disk, a saved list, a queue) and the web's read-ahead (96 MB in memory, in a worker that does not load core) share almost no logic. The read-ahead stays in the web client. Proposed, nothing built:
+  - Core holds the records and the queue: one at a time, enqueue, cancel, retry, remove, resume after a restart, sweep of files no record names, and the throughput sample. The host hands in the transfer and file operations, the session calls, storage and clocks. Failures are given as a kind, never as words.
+  - Rules: one at a time (each holds a node's session), the original bytes, the 10 s gap that voids a throughput sample. Tunings, per host: how often progress is notified and saved.
+  - One row per record and an index, not one row for all: the phone's single row has no size guard, and past about 2 MB Android cannot read it back.
+  - Faults read in the phone's code, not run, to fix and not copy: a record is keyed by the title's first file though the bytes may be another of its files; with no node reachable each queued item fails in turn, so the whole queue ends failed; `cancel` leaves a partial file on some paths until the next start.
+  - The phone's old row must be adopted, never dropped: the sweep deletes files no record names, so a lost record is a lost download.
 - **The low-priority register** and the coverage gaps, grouped by area. *(archive: "Low: the register", "Coverage")*
 
 ## With the clients
