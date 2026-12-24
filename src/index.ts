@@ -121,6 +121,7 @@ export * from './playback/streamProtocol.js';
 export * from './state/artworkHost.js';
 export * from './state/continueWatching.js';
 export * from './state/continueWatchingMigration.js';
+export * from './state/musicLibrary.js';
 export * from './state/musicPlaylist.js';
 export * from './state/playlist.js';
 export * from './state/savedTitle.js';

@@ -11,7 +11,7 @@ Macha is a self-hosted media server that runs as a cluster of nodes. This packag
 | `api/` | The Macha REST families (catalogue, media, manage, acquisition, users, server and cluster status), plus HTTP compatibility, error-envelope decoding and the session lifecycle. |
 | `cluster/` | The endpoint registry, evidence-ranked routing, failure classification, and the bounded health and discovery loop. |
 | `playback/` | Deciding how to play something, resolving a session against the cluster, coordinating transport and failover, and the stall and start watchdogs. |
-| `state/` | Continue Watching, the play queue, playlists, reading positions and volume, over an injected synchronous storage. |
+| `state/` | Continue Watching, the play queue, playlists, favourites and play counts, and reading positions, over an injected synchronous storage. |
 | `runtime/` | The host environment (storage, clock, id generator, base origin), the connection-state bus, and client configuration. |
 | `platform/` | The `Platform` and `Player` interfaces a host implements. |
 

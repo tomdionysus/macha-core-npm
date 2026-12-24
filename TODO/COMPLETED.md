@@ -8,6 +8,20 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Music library state in core (2026-12-24)
+
+Favourites, play counts and recently played, from the phone's own store (Tom, 2026-09-13: "the core should handle this"). Shape agreed with the phone.
+
+- `MusicLibraryStore(clientId, account, storage, now)`, per account. Storage and clock are required, not defaulted: the older stores default them to the host, which the IoC rule forbids.
+- It adopts the phone's `macha.musicLibrary.v1.<clientId>` for the first named account. The key registry now claims that prefix.
+- Two rows, so a long list of favourites cannot stop a play being recorded. A favourite past the row limit throws `MachaSavedRowLimitError`.
+- Play records kept: the 200 most played, and the 5,000 most recently played of the rest. By recency alone, a track played 200 times last year would leave "Most played" (the phone's point).
+- Recently played is read from the play records.
+- Tracks only. The phone counted films and episodes too, unintended; those it already counted are carried over, since an id does not say its kind, and `orderByIds` drops them from a list of tracks.
+- `MusicPlayCounter`: 20 s actually played, once per start. The phone compared the position, so a resume counted at once, and a track on repeat-one counted once in all.
+
+The first red was only the missing module, so 16 rules were then broken one at a time, and each turned a test red. Full suite 1739 tests in 93 files, typecheck and `lint:platform` pass. Fakes only; no device has run it.
+
 ## `look_ahead_ms` after a node's reload: no fix wanted in core (checked 2026-12-24, nothing changed)
 
 The archive proposed keeping the old `lookAheadMs` across a same-generation PATCH, because a running generation's gate is fixed when it is made while the node reports its live configuration. But core's one use of the figure is `leadTimeMs`, which times a replacement: a new generation, made from the live configuration. The live figure is the right one there, and the proposed fix would have kept a stale one. That a node misreports its running generation is the server's.

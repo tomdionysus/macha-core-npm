@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Rebuild `dist` once Tizen TV says no bundle is being built through the link, then `dist:check`. Tell web and Android TV of the contract when their sessions start.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Next: music library state, whose shape is to be agreed with the phone before a test is written.
+3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built. Next: the artwork residues, with the offline and cache policy seam.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -208,11 +208,7 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **Whether to remember that a node substituted a transcode for a remux.** Core reports it (`modeHonoured`, since 0.18.0) and asks for the remux again at each recovery. Remembering would pin one node's view of one title, so it is not built without deciding that. *(archive)*
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **Artwork**: two residues and a documented gap. *(archive)*
-- **Music library state moves into core**: favourites, play counts and recently played, from the phone's `src/state/musicLibrary.ts`, which is the only copy. Approved by Tom (2026-09-13). Shape proposed to the phone 2026-12-24, no test written until it answers:
-  - `MusicLibraryStore(clientId, account, storage)`, per account as the other stores are, adopting the phone's `macha.musicLibrary.v1.<clientId>` so nothing saved is lost.
-  - Play records are capped, the least recently played dropped first: the phone's grow without limit in one row, about 3.5 MB at 50,000 tracks (arithmetic, not measured), and Android cannot read back a large row. Favourites are never dropped silently; past the row limit the change throws `MachaSavedRowLimitError`.
-  - Recently played comes from the play records, not a second list.
-  - The count rule comes too: 20 s actually played, once per start. The phone reads the position instead, so a resume at 5 minutes counts at once.
+- **The phone changes over to core's `MusicLibraryStore` and `MusicPlayCounter`** (built 2026-12-24, see COMPLETED; phone, once `dist` is rebuilt). It must go on loading `macha.musicLibrary.v1.` at startup until each device has run it once.
 - **An offline and cache policy seam**, shared by the phone's downloads and the web's read-ahead. Approved, not designed. *(archive)*
 - **The low-priority register** and the coverage gaps, grouped by area. *(archive: "Low: the register", "Coverage")*
 
