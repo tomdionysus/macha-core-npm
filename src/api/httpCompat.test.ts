@@ -3,6 +3,8 @@ import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout } from './httpCompat.js';
 import { playbackFailureCode } from '../cluster/endpointFailure.js';
 import { MachaConnectionError } from './serverConnection.js';
 
+const whole = (response: Response) => response;
+
 describe('fetchWithTimeout', () => {
   afterEach(() => vi.useRealTimers());
 
@@ -10,7 +12,7 @@ describe('fetchWithTimeout', () => {
     const response = new Response(null, { status: 200 });
     const fetcher = vi.fn().mockResolvedValue(response);
 
-    await expect(fetchWithTimeout(fetcher, 'http://node.test/x', {}, DEFAULT_REQUEST_TIMEOUT_MS)).resolves.toBe(response);
+    await expect(fetchWithTimeout(fetcher, 'http://node.test/x', {}, DEFAULT_REQUEST_TIMEOUT_MS, whole)).resolves.toBe(response);
   });
 
   it('abandons a hung request once the timeout elapses, as a retryable connection failure', async () => {
@@ -24,7 +26,7 @@ describe('fetchWithTimeout', () => {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
       }));
 
-      const request = fetchWithTimeout(fetcher, 'http://node.test/slow', {}, DEFAULT_REQUEST_TIMEOUT_MS);
+      const request = fetchWithTimeout(fetcher, 'http://node.test/slow', {}, DEFAULT_REQUEST_TIMEOUT_MS, whole);
       const assertion = expect(request).rejects.toBeInstanceOf(MachaConnectionError);
       await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
       await assertion;
@@ -35,7 +37,7 @@ describe('fetchWithTimeout', () => {
 
   it('keeps the error behind an unreachable server, without lending it the server\'s voice', async () => {
     const original = Object.assign(new TypeError('undefined is not a function'), { code: 'ECONNREFUSED' });
-    const failure: unknown = await fetchWithTimeout(() => Promise.reject(original), 'http://node.test/x', {}, 1000).catch((error: unknown) => error);
+    const failure: unknown = await fetchWithTimeout(() => Promise.reject(original), 'http://node.test/x', {}, 1000, whole).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(MachaConnectionError);
     expect((failure as MachaConnectionError).original).toBe(original);
     // A platform's own code must not read as one the server stated.
@@ -56,7 +58,7 @@ describe('fetchWithTimeout', () => {
     // aborting the caller's controller must still reach it, forwarded, and
     // must stay a genuine AbortError so `retryableEndpointFailure` keeps
     // treating cancellation as client intent rather than endpoint health.
-    const request = fetchWithTimeout(fetcher, 'http://node.test/x', { signal: callerController.signal }, DEFAULT_REQUEST_TIMEOUT_MS);
+    const request = fetchWithTimeout(fetcher, 'http://node.test/x', { signal: callerController.signal }, DEFAULT_REQUEST_TIMEOUT_MS, whole);
     callerController.abort();
 
     await expect(request).rejects.toMatchObject({ name: 'AbortError' });

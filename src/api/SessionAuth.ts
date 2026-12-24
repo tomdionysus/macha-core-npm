@@ -1,4 +1,4 @@
-import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, readResponseBody } from './httpCompat.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, withResponseBody } from './httpCompat.js';
 import { parseErrorEnvelope } from './errorEnvelope.js';
 import type { CurrentSession, UserRole } from './UsersApi.js';
 import { isGatewayConnectionFailure, LIVENESS_PATH, serverUnreachable } from './serverConnection.js';
@@ -122,7 +122,7 @@ export async function mintSession(baseUrl: string, credentials?: SessionCredenti
   // never sees. Unbounded, a node that died without an RST leaves a half-open
   // connection that costs the OS timeout, and a cold start pays that per
   // candidate while the whole client waits.
-  const response = await fetchWithTimeout(
+  const { response, body, wasJson } = await fetchWithTimeout(
     (target, init) => fetch(target, init),
     url,
     {
@@ -131,8 +131,8 @@ export async function mintSession(baseUrl: string, credentials?: SessionCredenti
       body: JSON.stringify(credentials ? { credentials } : {}),
     },
     DEFAULT_REQUEST_TIMEOUT_MS,
+    withResponseBody,
   );
-  const { body, wasJson } = await readResponseBody(response);
   if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
   const record = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
   if (!response.ok) {
@@ -212,6 +212,7 @@ async function mintOrder(registry: EndpointRegistry): Promise<EndpointCandidate[
       `${endpoint.baseUrl}${LIVENESS_PATH}`,
       { method: 'GET', headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }), cache: 'no-store', signal },
       DEFAULT_REQUEST_TIMEOUT_MS,
+      () => undefined,
     );
     // Any response is an answer. A node answering 503 while it starts is
     // reachable, and the mint decides the rest.
@@ -285,13 +286,13 @@ export async function revokeSessionAnyNode(registry: EndpointRegistry, token: st
   for (const { endpoint } of registry.candidates()) {
     try {
       const url = `${normalizeBaseUrl(endpoint.baseUrl)}/api/v1/session`;
-      const response = await fetchWithTimeout(
+      const { response, body, wasJson } = await fetchWithTimeout(
         (target, init) => fetch(target, init),
         url,
         { method: 'DELETE', headers: mergeRequestHeaders(undefined, { Accept: 'application/json', Authorization: `Bearer ${token}` }) },
         DEFAULT_REQUEST_TIMEOUT_MS,
+        withResponseBody,
       );
-      const { body, wasJson } = await readResponseBody(response);
       if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
       registry.recordSuccess(endpoint.id);
       // Already unacceptable is already revoked, as far as the caller is
@@ -336,13 +337,13 @@ export async function renewSessionAnyNode(registry: EndpointRegistry, token: str
   for (const { endpoint } of registry.candidates()) {
     try {
       const url = `${normalizeBaseUrl(endpoint.baseUrl)}/api/v1/session`;
-      const response = await fetchWithTimeout(
+      const { response, body, wasJson } = await fetchWithTimeout(
         (target, init) => fetch(target, init),
         url,
         { method: 'PATCH', headers: mergeRequestHeaders(undefined, { Accept: 'application/json', Authorization: `Bearer ${token}` }) },
         DEFAULT_REQUEST_TIMEOUT_MS,
+        withResponseBody,
       );
-      const { body, wasJson } = await readResponseBody(response);
       if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
       registry.recordSuccess(endpoint.id);
       if (response.status === 404 || response.status === 405) {
@@ -407,11 +408,12 @@ export async function renewSessionAnyNode(registry: EndpointRegistry, token: str
  */
 export async function validateSession(baseUrl: string, token: string, signal?: AbortSignal): Promise<CurrentSession | undefined> {
   const url = `${normalizeBaseUrl(baseUrl)}/api/v1/session`;
-  const response = await fetchWithTimeout(
+  const { response, body, wasJson } = await fetchWithTimeout(
     (target, init) => fetch(target, init),
     url,
     { headers: mergeRequestHeaders(undefined, { Accept: 'application/json', Authorization: `Bearer ${token}` }), signal },
     DEFAULT_REQUEST_TIMEOUT_MS,
+    withResponseBody,
   );
   // A reachable node that rejects the token is a definitive, cluster-wide
   // answer (sessions are valid cluster-wide, so a rejection is not
@@ -423,7 +425,6 @@ export async function validateSession(baseUrl: string, token: string, signal?: A
   // would mark all four nodes unhealthy on the way to re-minting, wrecking
   // endpoint ranking at exactly the moment the cluster is already in flux.
   // The token is simply no longer acceptable anywhere; say so and re-mint.
-  const { body, wasJson } = await readResponseBody(response);
   if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
   if (response.status === 401 || response.status === 403) return undefined;
   if (!response.ok) {

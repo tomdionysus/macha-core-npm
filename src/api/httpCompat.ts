@@ -1,3 +1,4 @@
+import { abortError } from '../errors.js';
 import { MachaRequestTimeoutError, requestNotSent, serverUnreachable } from './serverConnection.js';
 import { currentTransferRecorder } from './transferRecorder.js';
 
@@ -12,12 +13,21 @@ export type HeaderValues = Record<string, string | undefined>;
  */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 8_000;
 
+/**
+ * How long the body of an answer that may hold a list has, from its headers.
+ * A guess with this behind it: a page of 1000 titles, the most a node sends,
+ * is taken as about 1 MB of JSON, so a node that does not compress needs
+ * 270 kbit/s to send it in this time, and one that does far less. Nothing here
+ * can see a body's progress, so a slower link ends as a stalled one does.
+ */
+export const LIST_BODY_TIMEOUT_MS = 30_000;
+
 function isAbortError(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && (error as { name?: unknown }).name === 'AbortError');
 }
 
 /**
- * Bounds a request with a timeout, composed with whatever cancellation the
+ * Makes a request and reads its answer with `read`, bounded, composed with whatever cancellation the
  * caller already threads through `init.signal`, without `AbortSignal.any`,
  * which is absent on browsers old enough to have a real `AbortController` but
  * predate that static (this is a TV app; see `AbortControllerPolyfill.ts`).
@@ -27,29 +37,55 @@ function isAbortError(error: unknown): boolean {
  * endpoint health. Only a timeout is reported as `MachaConnectionError`: from
  * here, a request that never answers looks exactly like an endpoint that
  * never answers, and must retry/fail over the same way one already does.
+ *
+ * `read` runs in here because a response is headers only: its body can stop
+ * arriving, or the caller leave, long after `fetch` has resolved. `timeoutMs`
+ * covers both unless `bodyTimeoutMs` gives the body its own time from the
+ * headers; `null` gives it no limit, for a file of any size, which only the
+ * caller ends. Both ends are kept here, not left to `fetcher` or `read`, since
+ * not every platform ends them when the signal says so. An error `read` throws
+ * is the caller's own and passes as it is.
  */
-export async function fetchWithTimeout(
+export async function fetchWithTimeout<T>(
   fetcher: (url: string, init?: RequestInit) => Promise<Response>,
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<Response> {
+  read: (response: Response) => T | Promise<T>,
+  bodyTimeoutMs?: number | null,
+): Promise<T> {
   const controller = new AbortController();
   const consumerSignal = init.signal ?? undefined;
-  let timedOut = false;
-  const onConsumerAbort = () => controller.abort(consumerSignal?.reason);
+  let end!: (reason: unknown) => void;
+  const ended = new Promise<never>((_resolve, reject) => { end = reject; });
+  // Raced below, but not if the fetcher throws before it returns a promise.
+  ended.catch(() => undefined);
+  const onConsumerAbort = () => {
+    end(consumerSignal?.reason ?? abortError());
+    controller.abort(consumerSignal?.reason);
+  };
   consumerSignal?.addEventListener('abort', onConsumerAbort, { once: true });
   if (consumerSignal?.aborted) onConsumerAbort();
-  const timer = setTimeout(() => {
-    timedOut = true;
+  const endAfter = (ms: number, what: string) => setTimeout(() => {
+    end(new MachaRequestTimeoutError(`${what} ${url} exceeded ${ms} ms.`, ms));
     controller.abort();
-  }, timeoutMs);
+  }, ms);
+  let timer: ReturnType<typeof setTimeout> | undefined = endAfter(timeoutMs, 'Request to');
+  const answer = async () => {
+    try {
+      return await fetcher(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      if (isAbortError(error) || requestNotSent(error)) throw error;
+      throw serverUnreachable(error);
+    }
+  };
   try {
-    return await fetcher(url, { ...init, signal: controller.signal });
-  } catch (error) {
-    if (timedOut) throw new MachaRequestTimeoutError(`Request to ${url} exceeded ${timeoutMs} ms.`, timeoutMs);
-    if (isAbortError(error) || requestNotSent(error)) throw error;
-    throw serverUnreachable(error);
+    const response = await Promise.race([ended, answer()]);
+    if (bodyTimeoutMs !== undefined) {
+      clearTimeout(timer);
+      timer = bodyTimeoutMs === null ? undefined : endAfter(bodyTimeoutMs, 'The body from');
+    }
+    return await Promise.race([ended, read(response)]);
   } finally {
     clearTimeout(timer);
     consumerSignal?.removeEventListener('abort', onConsumerAbort);
@@ -112,6 +148,11 @@ export async function readResponseBody(response: Response): Promise<ParsedRespon
   } catch {
     return { body: undefined, wasJson: false };
   }
+}
+
+/** The answer with its body read, for `fetchWithTimeout`. */
+export async function withResponseBody(response: Response): Promise<ParsedResponseBody & { response: Response }> {
+  return { response, ...await readResponseBody(response) };
 }
 
 /**

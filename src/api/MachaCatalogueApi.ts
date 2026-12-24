@@ -1,4 +1,4 @@
-import { DEFAULT_REQUEST_TIMEOUT_MS, envelopeArray, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString, readJsonBody, readResponseBody } from './httpCompat.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, envelopeArray, fetchWithTimeout, LIST_BODY_TIMEOUT_MS, mergeRequestHeaders, normalizeBaseUrl, queryString, readJsonBody, readResponseBody } from './httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
 import { abortError } from '../errors.js';
 import { parseErrorEnvelope } from './errorEnvelope.js';
@@ -365,25 +365,27 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
 
   /** This node's conversion; see `CatalogueApi.convert`. `endpointId` is the cluster's to set. */
   async convert(mediaId: string, format: ConversionFormat, signal?: AbortSignal): Promise<CatalogueConversion> {
-    const response = await this.fetch(this.conversionPath(mediaId, format), 'application/json', { method: 'PUT', ...(signal ? { signal } : {}) });
-    // A conversion that failed at once answers 422 with the conversion itself,
-    // where every other 422 (`not_a_book`) carries an error envelope.
-    if (!response.ok && response.status !== 422) await this.throwResponseError(response);
-    const { body, wasJson } = await readResponseBody(response);
-    const conversion = conversionFrom(body, response);
-    if (conversion) return conversion;
-    if (response.ok) throw new MachaApiError('Macha catalogue answered a conversion with a body that is not one.', 502, 'invalid_response');
-    if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
-    const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
-    throw new MachaApiError(`Macha catalogue request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail);
+    return this.fetch(this.conversionPath(mediaId, format), 'application/json', { method: 'PUT', ...(signal ? { signal } : {}) }, async (response) => {
+      // A conversion that failed at once answers 422 with the conversion itself,
+      // where every other 422 (`not_a_book`) carries an error envelope.
+      if (!response.ok && response.status !== 422) await this.throwResponseError(response);
+      const { body, wasJson } = await readResponseBody(response);
+      const conversion = conversionFrom(body, response);
+      if (conversion) return conversion;
+      if (response.ok) throw new MachaApiError('Macha catalogue answered a conversion with a body that is not one.', 502, 'invalid_response');
+      if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
+      const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
+      throw new MachaApiError(`Macha catalogue request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail);
+    });
   }
 
   async conversion(ref: ConversionRef, signal?: AbortSignal): Promise<CatalogueConversion> {
-    const response = await this.fetch(this.conversionPath(ref.mediaId, ref.format), 'application/json', { method: 'GET', ...(signal ? { signal } : {}) });
-    if (!response.ok) await this.throwResponseError(response);
-    const conversion = conversionFrom((await readResponseBody(response)).body, response);
-    if (!conversion) throw new MachaApiError('Macha catalogue answered a conversion with a body that is not one.', 502, 'invalid_response');
-    return conversion;
+    return this.fetch(this.conversionPath(ref.mediaId, ref.format), 'application/json', { method: 'GET', ...(signal ? { signal } : {}) }, async (response) => {
+      if (!response.ok) await this.throwResponseError(response);
+      const conversion = conversionFrom((await readResponseBody(response)).body, response);
+      if (!conversion) throw new MachaApiError('Macha catalogue answered a conversion with a body that is not one.', 502, 'invalid_response');
+      return conversion;
+    });
   }
 
   conversionContent(ref: ConversionRef, options: { range?: ContentRange; signal?: AbortSignal } = {}): Promise<CatalogueContent> {
@@ -413,20 +415,21 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
     const { range, signal } = options;
     const headers: Record<string, string> = range ? { Range: `bytes=${range.start}-${range.end ?? ''}` } : {};
     const init: RequestInit = { method: 'GET', headers, ...(signal ? { signal } : {}) };
-    const response = await this.fetch(path, '*/*', init);
-    if (!response.ok) await this.throwResponseError(response);
-    const body = await response.blob();
-    const contentType = response.headers.get('Content-Type') || body.type || 'application/octet-stream';
-    const served = response.status === 206 ? contentRange(response.headers.get('Content-Range')) : undefined;
-    const length = Number(response.headers.get('Content-Length'));
-    const totalBytes = served?.total ?? (response.status === 200 ? (Number.isFinite(length) && length > 0 ? length : body.size) : undefined);
-    return {
-      mediaId,
-      body,
-      contentType,
-      ...(totalBytes !== undefined ? { totalBytes } : {}),
-      ...(served ? { range: { start: served.start, end: served.end } } : {}),
-    };
+    return this.fetch(path, '*/*', init, async (response) => {
+      if (!response.ok) await this.throwResponseError(response);
+      const body = await response.blob();
+      const contentType = response.headers.get('Content-Type') || body.type || 'application/octet-stream';
+      const served = response.status === 206 ? contentRange(response.headers.get('Content-Range')) : undefined;
+      const length = Number(response.headers.get('Content-Length'));
+      const totalBytes = served?.total ?? (response.status === 200 ? (Number.isFinite(length) && length > 0 ? length : body.size) : undefined);
+      return {
+        mediaId,
+        body,
+        contentType,
+        ...(totalBytes !== undefined ? { totalBytes } : {}),
+        ...(served ? { range: { start: served.start, end: served.end } } : {}),
+      };
+    }, null);
   }
 
   /** This node's content URL. One entry: a node API speaks for one node. */
@@ -483,15 +486,16 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
 
   async artwork(id: string, signal?: AbortSignal): Promise<Blob> {
     const init: RequestInit = signal ? { method: 'GET', signal } : { method: 'GET' };
-    const response = await this.fetch(`/api/v1/catalogue/artwork/${encodeURIComponent(id)}`, 'image/*', init);
-    if (!response.ok) await this.throwResponseError(response);
-    const blob = await response.blob();
-    const contentType = blob.type || response.headers.get('Content-Type') || '';
-    if (blob.size === 0) throw new Error(`Macha catalogue returned empty artwork for ${id}.`);
-    if (contentType && !contentType.toLowerCase().startsWith('image/')) {
-      throw new Error(`Macha catalogue returned non-image artwork for ${id} (${contentType}).`);
-    }
-    return blob;
+    return this.fetch(`/api/v1/catalogue/artwork/${encodeURIComponent(id)}`, 'image/*', init, async (response) => {
+      if (!response.ok) await this.throwResponseError(response);
+      const blob = await response.blob();
+      const contentType = blob.type || response.headers.get('Content-Type') || '';
+      if (blob.size === 0) throw new Error(`Macha catalogue returned empty artwork for ${id}.`);
+      if (contentType && !contentType.toLowerCase().startsWith('image/')) {
+        throw new Error(`Macha catalogue returned non-image artwork for ${id} (${contentType}).`);
+      }
+      return blob;
+    }, null);
   }
 
   /**
@@ -538,8 +542,11 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
     return this.request(path, { method: 'GET', signal });
   }
 
-  private async request<T>(path: string, init: RequestInit): Promise<T> {
-    const response = await this.fetch(path, 'application/json', init);
+  private request<T>(path: string, init: RequestInit): Promise<T> {
+    return this.fetch(path, 'application/json', init, (response) => this.answer<T>(response));
+  }
+
+  private async answer<T>(response: Response): Promise<T> {
     if (!response.ok) await this.throwResponseError(response);
     if (response.status === 204) return undefined as T;
     try {
@@ -559,13 +566,21 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
     }
   }
 
-  private fetch(path: string, accept: string, init: RequestInit = { method: 'GET' }): Promise<Response> {
+  private fetch<T>(
+    path: string,
+    accept: string,
+    init: RequestInit,
+    read: (response: Response) => Promise<T>,
+    bodyTimeoutMs: number | null = LIST_BODY_TIMEOUT_MS,
+  ): Promise<T> {
     const headers = mergeRequestHeaders(init.headers, { Accept: accept });
     return fetchWithTimeout(
       (url, requestInit) => this.auth.fetch(url, requestInit),
       `${this.baseUrl}${path}`,
       { ...init, headers },
       DEFAULT_REQUEST_TIMEOUT_MS,
+      read,
+      bodyTimeoutMs,
     );
   }
 

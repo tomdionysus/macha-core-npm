@@ -176,19 +176,21 @@ export class MachaUsersApi implements UsersApi {
   }
 
   private async request<T>(path: string, init: RequestInit): Promise<T> {
-    const response = await fetchWithTimeout(
+    return fetchWithTimeout(
       (url, requestInit) => this.auth.fetch(url, requestInit),
       `${this.baseUrl}${path}`,
       { ...init, headers: mergeRequestHeaders(init.headers, { Accept: 'application/json' }) },
       DEFAULT_REQUEST_TIMEOUT_MS,
+      async (response) => {
+        if (!response.ok) {
+          const { body, wasJson } = await readResponseBody(response);
+          if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
+          const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
+          throw new MachaUsersApiError(`Macha users request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail, parsed.retryAfterMs ?? retryAfterHeaderMs(response));
+        }
+        if (response.status === 204) return undefined as T;
+        return await readJsonBody<T>(response);
+      },
     );
-    if (!response.ok) {
-      const { body, wasJson } = await readResponseBody(response);
-      if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
-      const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
-      throw new MachaUsersApiError(`Macha users request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail, parsed.retryAfterMs ?? retryAfterHeaderMs(response));
-    }
-    if (response.status === 204) return undefined as T;
-    return await readJsonBody<T>(response);
   }
 }

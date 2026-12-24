@@ -132,7 +132,7 @@ describe('ClusterEndpointRouter', () => {
     const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
     const router = new ClusterEndpointRouter(registry);
     const send = vi.fn(() => Promise.reject(thrown));
-    const operation = () => fetchWithTimeout(send, 'http://a/x', {}, 1000);
+    const operation = () => fetchWithTimeout(send, 'http://a/x', {}, 1000, (response) => response);
     await expect(router.request(operation)).rejects.toBe(thrown);
     await expect(router.find(operation)).rejects.toBe(thrown);
     await expect(router.mutation(operation)).rejects.toBe(thrown);

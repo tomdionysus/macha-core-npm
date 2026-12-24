@@ -1,4 +1,4 @@
-import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, readResponseBody } from './httpCompat.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, withResponseBody } from './httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
 import { isGatewayConnectionFailure, serverUnreachable } from './serverConnection.js';
 import { parseErrorEnvelope } from './errorEnvelope.js';
@@ -73,14 +73,13 @@ export class MachaServerApi implements ServerApi {
   }
 
   async status(): Promise<ServerStatus> {
-    const response = await fetchWithTimeout(
+    const { response, ...parsed } = await fetchWithTimeout(
       (url, init) => this.auth.fetch(url, init),
       `${this.baseUrl}/api/v1/playback/status`,
       { method: 'GET', headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }) },
       DEFAULT_REQUEST_TIMEOUT_MS,
+      withResponseBody,
     );
-
-    const parsed = await readResponseBody(response);
     const playback = objectValue(parsed.body) ?? {};
     if (isGatewayConnectionFailure(response, parsed.wasJson)) throw serverUnreachable();
 

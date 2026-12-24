@@ -364,8 +364,9 @@ describe('MachaCatalogueApi', () => {
     controller.abort();
     expect(capturedSignal?.aborted).toBe(true);
 
+    // Too late: the caller has gone, whatever the platform goes on to answer.
     resolveFetch(new Response(new Blob(['image']), { status: 200 }));
-    await request;
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('clears catalogue metadata with optimistic revision protection', async () => {

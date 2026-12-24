@@ -8,6 +8,16 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A deadline for bodies (2026-12-24)
+
+`fetchWithTimeout` stopped its timer, and stopped hearing the caller's abort, when the headers arrived, and every API read its body afterwards. A node that stalled mid-body left the call waiting for ever with no failover, the session mint included, and leaving a page did not stop a book that was downloading.
+
+- It now takes a `read` function and bounds that too, and it ends the call itself where the platform ignores the signal. A body that runs out of time throws `MachaRequestTimeoutError`, so it fails over as a silent node does.
+- One timeout covers the whole of a small answer (session, status, server, users). Catalogue, manage and acquisition answers have 30 s for the body. Files and artwork have no limit but the caller's.
+- **Breaking, in 0.24.0:** the signature of `fetchWithTimeout`, which is exported. No client calls it (searched in all four).
+
+13 new tests, all seen red first. An older artwork test expected a cancelled call to succeed when the platform answered anyway; it now expects the cancellation. Gate: 1812 tests in 96 files, type check, no-DOM check and build. Fakes only.
+
 ## Order while every node cools, one URL normaliser, and the connection check's URL (2026-12-24)
 
 - With every node cooling, the sticky one was walked first however long it had been failing. Cooling nodes now rank by cooldown step before the preference. A blip that fails every probe together still leaves the sticky node first.

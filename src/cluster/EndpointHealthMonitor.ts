@@ -52,17 +52,16 @@ async function probePath(baseUrl: string, path: string, auth: AuthenticatedFetch
   let gatewayFailure = false;
   try {
     const response = await fetchWithTimeout(
-      async (url, init) => {
-        const answer = await auth.fetch(url, init);
-        // Read in here so that the deadline covers the body too.
+      (target, init) => auth.fetch(target, init),
+      url,
+      { method: 'GET', headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }), cache: 'no-store' },
+      DEFAULT_REQUEST_TIMEOUT_MS,
+      async (answer) => {
         if (answer.status >= 500) {
           gatewayFailure = isGatewayConnectionFailure(answer, (await readResponseBody(answer)).wasJson);
         }
         return answer;
       },
-      url,
-      { method: 'GET', headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }), cache: 'no-store' },
-      DEFAULT_REQUEST_TIMEOUT_MS,
     );
     if (response.ok) return { status: 'healthy', latencyMs: machaHost().now() - startedAt };
     if (gatewayFailure) return { status: 'unreachable' };

@@ -19,7 +19,7 @@ import type {
   TorrentStatus,
 } from './AcquisitionApi.js';
 import { parseErrorEnvelope } from './errorEnvelope.js';
-import { DEFAULT_REQUEST_TIMEOUT_MS, envelopeArray, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, readJsonBody, readResponseBody } from './httpCompat.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, LIST_BODY_TIMEOUT_MS, envelopeArray, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, readJsonBody, readResponseBody } from './httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
 import { isGatewayConnectionFailure, serverUnreachable } from './serverConnection.js';
 
@@ -282,25 +282,27 @@ export class MachaAcquisitionApi implements AcquisitionApi {
   }
 
   private async request<T>(path: string, init: RequestInit): Promise<T> {
-    const response = await fetchWithTimeout(
+    return fetchWithTimeout(
       (url, requestInit) => this.auth.fetch(url, requestInit),
       `${this.baseUrl}${path}`,
       { ...init, headers: mergeRequestHeaders(init.headers, { Accept: 'application/json' }) },
       DEFAULT_REQUEST_TIMEOUT_MS,
+      async (response) => {
+        if (!response.ok) await this.throwResponseError(response);
+        try {
+          return await readJsonBody<T>(response);
+        } catch (error) {
+          // A 200 carrying HTML (a captive portal, a proxy) used to surface as a
+          // raw `SyntaxError`, which has no status, so the router read it as
+          // non-retryable and the parse message reached the caller.
+          if (error instanceof SyntaxError) {
+            throw new MachaAcquisitionApiError('Macha acquisition answered with a body that is not JSON.', 502, 'invalid_response');
+          }
+          throw error;
+        }
+      },
+      LIST_BODY_TIMEOUT_MS,
     );
-
-    if (!response.ok) await this.throwResponseError(response);
-    try {
-      return await readJsonBody<T>(response);
-    } catch (error) {
-      // A 200 carrying HTML (a captive portal, a proxy) used to surface as a
-      // raw `SyntaxError`, which has no status, so the router read it as
-      // non-retryable and the parse message reached the caller.
-      if (error instanceof SyntaxError) {
-        throw new MachaAcquisitionApiError('Macha acquisition answered with a body that is not JSON.', 502, 'invalid_response');
-      }
-      throw error;
-    }
   }
 
   private async throwResponseError(response: Response): Promise<never> {

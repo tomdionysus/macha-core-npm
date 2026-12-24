@@ -1,4 +1,4 @@
-import { DEFAULT_REQUEST_TIMEOUT_MS, envelopeArray, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString, readJsonBody, readResponseBody } from './httpCompat.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, LIST_BODY_TIMEOUT_MS, envelopeArray, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString, readJsonBody, readResponseBody } from './httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
 import { parseErrorEnvelope } from './errorEnvelope.js';
 import { isGatewayConnectionFailure, serverUnreachable } from './serverConnection.js';
@@ -260,30 +260,33 @@ export class MachaManageApi implements ManageApi {
     init: RequestInit,
     timeoutMs = (init.method ?? 'GET') === 'GET' ? DEFAULT_REQUEST_TIMEOUT_MS : MANAGE_WORK_TIMEOUT_MS,
   ): Promise<T> {
-    const response = await fetchWithTimeout(
+    return fetchWithTimeout(
       (url, requestInit) => this.auth.fetch(url, requestInit),
       `${this.baseUrl}${path}`,
       { ...init, headers: mergeRequestHeaders(init.headers, { Accept: 'application/json' }) },
       timeoutMs,
+      async (response) => {
+        if (!response.ok) {
+          const { body, wasJson } = await readResponseBody(response);
+          if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
+          const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
+          throw new MachaManageApiError(`Macha management request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail, parsed.retryAfterMs ?? retryAfterHeaderMs(response));
+        }
+        if (response.status === 204) return undefined as T;
+        try {
+          return await readJsonBody<T>(response);
+        } catch (error) {
+          // A 200 that is not JSON (a captive portal or a proxy answering with
+          // HTML) used to surface as a raw `SyntaxError`, which has no status, so
+          // the router read it as non-retryable and the parse message was what a
+          // caller got.
+          if (error instanceof SyntaxError) {
+            throw new MachaManageApiError('Macha management answered with a body that is not JSON.', 502, 'invalid_response');
+          }
+          throw error;
+        }
+      },
+      LIST_BODY_TIMEOUT_MS,
     );
-    if (!response.ok) {
-      const { body, wasJson } = await readResponseBody(response);
-      if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
-      const parsed = parseErrorEnvelope(body, `${response.status} ${response.statusText}`);
-      throw new MachaManageApiError(`Macha management request failed: ${parsed.message}`, response.status, parsed.code, parsed.detail, parsed.retryAfterMs ?? retryAfterHeaderMs(response));
-    }
-    if (response.status === 204) return undefined as T;
-    try {
-      return await readJsonBody<T>(response);
-    } catch (error) {
-      // A 200 that is not JSON (a captive portal or a proxy answering with
-      // HTML) used to surface as a raw `SyntaxError`, which has no status, so
-      // the router read it as non-retryable and the parse message was what a
-      // caller got.
-      if (error instanceof SyntaxError) {
-        throw new MachaManageApiError('Macha management answered with a body that is not JSON.', 502, 'invalid_response');
-      }
-      throw error;
-    }
   }
 }

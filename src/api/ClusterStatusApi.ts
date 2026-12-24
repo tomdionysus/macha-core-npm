@@ -1,5 +1,5 @@
 import type { IdentityAssociationReset } from './ManageApi.js';
-import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, readResponseBody } from './httpCompat.js';
+import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, withResponseBody } from './httpCompat.js';
 import { NO_AUTH, type AuthenticatedFetch } from './SessionManager.js';
 import { isGatewayConnectionFailure, serverUnreachable } from './serverConnection.js';
 
@@ -459,14 +459,13 @@ export class MachaClusterStatusApi implements ClusterStatusApi {
   }
 
   private async request<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
-    const response = await fetchWithTimeout(
+    const { response, body, wasJson } = await fetchWithTimeout(
       (url, init) => this.auth.fetch(url, init),
       `${this.baseUrl}${path}`,
       { method, headers: mergeRequestHeaders(undefined, { Accept: 'application/json' }) },
       DEFAULT_REQUEST_TIMEOUT_MS,
+      withResponseBody,
     );
-
-    const { body, wasJson } = await readResponseBody(response);
     if (isGatewayConnectionFailure(response, wasJson)) throw serverUnreachable();
     if (!response.ok) {
       const record = body && typeof body === 'object' && !Array.isArray(body)
