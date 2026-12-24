@@ -3,7 +3,7 @@ import { MOVE_LEAD_MARGIN_MS, REPLACEMENT_JOIN_MARGIN_MS } from './generationSta
 import { isEndpointRetryablePlaybackFailure, PlaybackSourceError, type PlaybackTransition, type Player } from '../platform/Platform.js';
 import type { MediaSummary, MediaTechnicalProfile, PlaybackCapabilities, PlaybackEvent, PlaybackSource, PlaybackMode } from '../types.js';
 import { generationAttemptBudgetMs } from './PlaybackResolver.js';
-import { CHOICE_NOT_AVAILABLE_CODE, CHOICE_REQUIRED_CODE } from './MachaPlaybackResolver.js';
+import { CHOICE_NOT_AVAILABLE_CODE, CHOICE_REQUIRED_CODE, reconcileQualityCaps } from './MachaPlaybackResolver.js';
 import type { TranscodeSource } from '../cluster/EndpointRegistry.js';
 import { offeredModes, playbackVersions, type OfferedMode, type PlaybackVersions, type QualityCeiling, type QualityClass, type VersionStep } from './playbackVersions.js';
 import type {
@@ -915,6 +915,23 @@ function qualityPlaying(versions: PlaybackVersions, mediaId: string | undefined,
 }
 
 /**
+ * A cap picked while a copy is playing, as the transcode it needs. A picker
+ * that offers only heights sends the cap alone, and only the session says that
+ * what is playing cannot carry one.
+ */
+function cappedForSession(update: PlaybackUpdate, session: PlaybackSession): PlaybackUpdate {
+  if (!update.preferences) return update;
+  // Another file's height is not this one's.
+  const sameFile = update.mediaId === undefined || update.mediaId === session.mediaId;
+  const preferences = reconcileQualityCaps(update.preferences, {
+    mode: session.mode,
+    video: session.transform.video,
+    sourceHeight: sameFile ? session.sourceInfo.streams.find((stream) => stream.index === session.selected.videoStream)?.height : undefined,
+  });
+  return preferences === update.preferences ? update : { ...update, preferences };
+}
+
+/**
  * Name the streams a PATCH would otherwise leave the node to choose.
  *
  * From server 0.58.0 a PATCH is held to the same choices as a create. A
@@ -931,8 +948,9 @@ function qualityPlaying(versions: PlaybackVersions, mediaId: string | undefined,
  * A PATCH as the node 0.58.0 needs it, for a host that calls
  * `PlaybackResolver.update` itself rather than through the coordinator: the
  * device's segment container on a change into remux or transcode, where the
- * update names none, and the streams from `namedStreamsForPatch`. The
- * coordinator does the same on its own updates.
+ * update names none, the streams from `namedStreamsForPatch`, and a quality
+ * cap on a copy as the transcode it needs. The coordinator does the same on
+ * its own updates.
  */
 export function preparePlaybackPatch(
   update: PlaybackUpdate,
@@ -940,6 +958,7 @@ export function preparePlaybackPatch(
   capabilities: PlaybackCapabilities,
   overrides?: PlaybackPolicyOverrides,
 ): PlaybackUpdate {
+  update = cappedForSession(update, session);
   const mode = update.preferences?.mode;
   const container = (mode === 'remux' || mode === 'transcode') && update.preferences?.container === undefined
     ? segmentContainer(capabilities, overrides).container
@@ -1390,16 +1409,19 @@ export class PlaybackCoordinator {
       // that still finds a choice open says which (`choice_required`), which
       // the resolver answers.
       const { mediaId, profile, facts } = await this.fileForViewerMode(preferences.mode, preferences.mediaId, capabilities);
+      preferences = reconcileQualityCaps(preferences, { sourceHeight: profile?.streams.find((stream) => stream.type === 'video')?.height });
+      // A cap can only have made the viewer's copy a transcode.
+      const mode = preferences.mode === undefined || preferences.mode === 'choose' ? 'transcode' : preferences.mode;
       // The buttons stay drawable after a version was picked: the qualities
       // are the item's, whichever one is playing.
       const versions = facts ? playbackVersions(facts, capabilities, { overrides: this.options.policyOverrides, mediaIds: this.options.media.mediaIds, offerAll: this.options.offerAll?.() ?? false, transcodeRate: this.transcodeRate }) : undefined;
       if (versions) this.patchSnapshot({ versions });
       const quality = versions ? qualityPlaying(versions, mediaId, preferences.maxHeight) : undefined;
       const container = preferences.container
-        ?? (preferences.mode === 'direct' ? undefined : segmentContainer(capabilities, this.options.policyOverrides).container);
-      const streams = profile ? streamsToName(profile, preferences.mode, preferences) : undefined;
+        ?? (mode === 'direct' ? undefined : segmentContainer(capabilities, this.options.policyOverrides).container);
+      const streams = profile ? streamsToName(profile, mode, preferences) : undefined;
       this.patchSnapshot({ instruction: {
-        mode: preferences.mode, video: preferences.video, audio: preferences.audio,
+        mode, video: preferences.video, audio: preferences.audio,
         container,
         reasons: [], assumed: [], chosenByViewer: true, withoutFacts: false,
         ...(mediaId ? { mediaId } : {}),
@@ -2727,13 +2749,18 @@ export class PlaybackCoordinator {
       if (!pending || !current) return;
       this.pendingMutation = undefined;
       const requestRevision = this.mutationRevision;
+      const capped = cappedForSession(pending.update, current);
+      if (capped.preferences && capped.preferences.mode !== pending.update.preferences?.mode) {
+        this.instructionBeforeModeChange ??= this.snapshot.instruction;
+        this.reportViewerChoice(capped.preferences);
+      }
       // A queued generation mutation may have been formed before a newer local
       // transport intent arrived. Generation work is a correctness fallback, so
       // bind it to the latest position at dispatch time rather than preparing a
       // representation around stale transport state.
       const positioned = pending.reason === 'subtitle' || !current.options.canSeek
-        ? pending.update
-        : { ...pending.update, seekMs: this.snapshot.intent.positionMs };
+        ? capped
+        : { ...capped, seekMs: this.snapshot.intent.positionMs };
       // A generation begun as direct asked for no container, and from server
       // 0.58.0 a remux or transcode must name one, so a change into either
       // names the device's own.

@@ -4265,6 +4265,77 @@ describe('against a node that chooses nothing', () => {
     expect(updates[0]?.preferences).toMatchObject({ mode: 'transcode', container: 'fmp4', audioStream: 2 });
   });
 
+  describe('a quality cap picked during a copy, on a node that lists only heights', () => {
+    const videoAt = (height: number) => twoAudio()[0]!.profile.streams.map((stream) => (
+      { ...stream, profile: '', language: stream.language, ...(stream.type === 'video' ? { height } : {}) }));
+    async function playing(mode: 'direct' | 'remux', answer: (update: PlaybackUpdate, was: PlaybackSession) => Promise<PlaybackSession>) {
+      const streams = videoAt(1080);
+      const was = session({ mode, transform: { video: 'copy', audio: 'copy' },
+        selected: { videoStream: streams.find((stream) => stream.type === 'video')!.index, audioStream: 2, subtitleStream: -1 },
+        sourceInfo: { path: '/movie', format: 'matroska', size: 1, bitrate: 1, streams } as never,
+        preferences: { mode, maxHeight: null, maxBitrate: null, audioStream: 2, subtitleStream: null, audioLanguage: '', subtitleLanguage: '' } });
+      const updates: PlaybackUpdate[] = [];
+      const api = resolver(was, async (update) => { updates.push(update); return answer(update, was); });
+      const coordinator = new PlaybackCoordinator({
+        media: media(), player: new FakePlayer(), resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0,
+        initialPreferences: { mode },
+      });
+      await coordinator.start();
+      return { coordinator, updates };
+    }
+
+    it.each([['direct', undefined], ['remux', 'copy']] as const)('asks for a transcode when %s is playing, and says so', async (mode, audio) => {
+      const { coordinator, updates } = await playing(mode, async (_update, was) => was);
+      coordinator.update({ preferences: { maxHeight: 720 } });
+      await vi.waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]?.preferences).toMatchObject({ mode: 'transcode', video: 'transcode', maxHeight: 720, container: 'fmp4', audioStream: 2 });
+      expect(updates[0]?.preferences?.audio).toBe(audio);
+      expect(coordinator.getSnapshot().instruction).toMatchObject({ mode: 'transcode', chosenByViewer: true });
+      await coordinator.close();
+    });
+
+    it('keeps a remux whose source is no taller than the cap', async () => {
+      const { coordinator, updates } = await playing('remux', async (_update, was) => was);
+      coordinator.update({ preferences: { maxHeight: 1080 } });
+      await vi.waitFor(() => expect(updates).toHaveLength(1));
+      expect(updates[0]?.preferences?.mode).toBeUndefined();
+      await coordinator.close();
+    });
+
+    it('goes back to reporting the copy when the node refuses', async () => {
+      const { coordinator, updates } = await playing('remux', async () => { throw new Error('no slot'); });
+      coordinator.update({ preferences: { maxHeight: 720 } });
+      await vi.waitFor(() => expect(updates).toHaveLength(1));
+      await vi.waitFor(() => expect(coordinator.getSnapshot().notice).toMatchObject({ code: 'update-failed' }));
+      expect(coordinator.getSnapshot().instruction).toMatchObject({ mode: 'remux' });
+      await coordinator.close();
+    });
+
+    it('is the same for a host that sends its own PATCH', () => {
+      const streams = videoAt(1080);
+      const was = session({ mode: 'remux', transform: { video: 'copy', audio: 'copy' }, sourceInfo: { streams } as never,
+        selected: { videoStream: streams.find((stream) => stream.type === 'video')!.index, audioStream: 2, subtitleStream: -1 } });
+      expect(preparePlaybackPatch({ preferences: { maxHeight: 720 } }, was, capabilities()).preferences)
+        .toMatchObject({ mode: 'transcode', video: 'transcode', audio: 'copy', container: 'fmp4' });
+      // Another file's height is not known here, so nothing is assumed of it.
+      expect(preparePlaybackPatch({ mediaId: 'other', preferences: { maxHeight: 720 } }, was, capabilities()).preferences?.mode).toBeUndefined();
+    });
+  });
+
+  it('starts a remux capped below its file as a transcode', async () => {
+    const files = twoAudio();
+    for (const stream of files[0]!.profile.streams) if (stream.type === 'video') Object.assign(stream, { height: 1080 });
+    const api = resolver(session({ mode: 'transcode' }));
+    const coordinator = new PlaybackCoordinator({
+      media: media(), player: new FakePlayer(), resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0,
+      facts: async () => files as never, initialPreferences: { mode: 'remux', maxHeight: 720 },
+    });
+    await coordinator.start();
+    expect(api.resolve.mock.calls[0]?.[3]).toMatchObject({ mode: 'transcode', video: 'transcode', audio: 'copy', maxHeight: 720 });
+    expect(coordinator.getSnapshot().instruction).toMatchObject({ mode: 'transcode' });
+    await coordinator.close();
+  });
+
   it("names the container and streams under a mode the viewer chose, even for an item's only file", async () => {
     const { api, coordinator, facts } = start({ initialPreferences: { mode: 'transcode' } });
     await coordinator.start();

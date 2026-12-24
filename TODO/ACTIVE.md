@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too. In hand: the low register (below), starting with the one real fault found by reading, `reconcileQualityCaps`. The phone changes over to `DownloadStore` and `DownloadQueue` (phone; told when `dist` was rebuilt).
+3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too, and the phone has checked its types and tests against them; it adopts them after its launch work. In hand: the low register (below). `reconcileQualityCaps` is mended; next are the entries marked *Not yet read*, in order, each fixed only if real and with a test seen red.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -32,13 +32,15 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from the downloads commit (2026-12-24, `dist:hash` `73f0954d4e5a`), with the `refused` kind, the start-cost estimate, the player contract, the music library and downloads. No device has a build with these.
+`dist` is built from the quality cap commit (2026-12-24, `dist:hash` `31b6644d54de`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads and the quality cap mend. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 Decisions, with reasons:
+- A quality cap on a remux makes it a transcode only when the node would refuse it: a bitrate cap, or a height below the source's. With the height not known the remux stands, since a recovery restates such a pair from a session the node accepted, and a re-encode would cost quality for nothing.
+- A cap that turns a copy into a transcode mid-play does not pause as a mode switch does. That is Tom's open question, and his ruling was about modes.
 - Core takes the download list and queue, not the web's read-ahead (Tom, 2026-12-24: "Downloads only"): whole files on disk with a saved list, and 96 MB in memory in a worker that does not load core, share almost no logic.
 - Downloads are per device, not per account, as the files are (mine; the phone had it so).
 - Bytes so far are not saved, only kept live: an interrupted download starts again from nothing, so a saved count would describe a file that is gone.
@@ -216,7 +218,6 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **The low-priority register**, being checked against the code (from 2026-12-24; its own text and line numbers are of September). *(archive: "Low: the register", "Coverage")*
   - Settled, nothing to do: a catalogue that is not ready no longer cools the node (`catalogue_unavailable` is uncharged, `83c53e9`); the health probe does not rely on `no-store` (its URL is unique); `dolby_vision_profile: 0` never arrives, as the server sends the field only when it is not zero (`playback.cpp:645`, and its `streaming.md`). The 8 s transcode standby window is deliberate, with its reason at the constant, so the web's note that core "has to widen" it is out of date.
   - Still there: `ARTWORK_ENDPOINT_TIMEOUT_MS` equals the inner request timeout; `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.
-  - Real, read against the server's `playback.cpp:555-592`, not run: `reconcileQualityCaps` leaves a `remux` as a remux when a cap is given, and the node refuses a remux that re-encodes (400). It should become a transcode. Nor is it applied in `update()`. Fix both with a test seen red; first see which callers can send such a pair.
   - Probably mended: `snapshot.instruction` on the viewer's own mode change (`reportViewerChoice`, `PlaybackCoordinator.ts:2371`, after a measurement on Android TV of 2026-09-24); its call site is not read.
   - Not yet read: `degrade()` during a failover; the disposal check after the standby preflight; `FakePlayer.setVolume` discarding the level; sticky against cooldown order, the cooldown ladder, and capacity that never expires or is keyed by address; a proxy's bodiless 5xx in `serverConnection.ts`; abort signals on the acquisition and manage calls; `no-store` alone in `connectionConfiguration.ts` and `MachaManageApi.ts`; `normalizeUrl` beside `normalizeBaseUrl`; the hyphenated storage keys (only when something else forces a re-read).
   - Coverage measured 2026-12-24 on 1739 passing tests: statements 91.65%, branches 86.01%, functions 90.21% (2026-09-20: 94.99, 86.45, 93.12). Lowest by branch: `UsersApi` 44%, `ClusterStatusRouter` 60%, `ClusterAcquisitionApi` 67% (functions 14%), `hlsWalk` 70%, `books` 71%.

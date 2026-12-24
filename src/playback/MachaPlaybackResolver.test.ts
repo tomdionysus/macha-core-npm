@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MachaCatalogueApi } from '../api/MachaCatalogueApi.js';
-import { MachaPlaybackResolver, SESSION_LIVENESS_TIMEOUT_MS, signedCloseUrl, START_NO_PROGRESS_CODE } from './MachaPlaybackResolver.js';
+import { MachaPlaybackResolver, reconcileQualityCaps, SESSION_LIVENESS_TIMEOUT_MS, signedCloseUrl, START_NO_PROGRESS_CODE } from './MachaPlaybackResolver.js';
 import { MachaConnectionError } from '../api/serverConnection.js';
 import { fixedBearerToken } from '../api/SessionManager.js';
 import { configureMachaHost, resetMachaHost } from '../runtime/host.js';
@@ -605,7 +605,52 @@ describe('quality caps and copy instructions', () => {
     });
 
     const body = JSON.parse(String(fetchMock.mock.calls[0][1].body)) as { preferences: Record<string, unknown> };
-    expect(body.preferences).toMatchObject({ mode: 'remux', video: 'transcode', audio: 'copy', max_height: 720 });
+    expect(body.preferences).toMatchObject({ mode: 'transcode', video: 'transcode', audio: 'copy', max_height: 720 });
+  });
+
+  describe('reconcileQualityCaps', () => {
+    // The node's rules, from `playback.cpp`: direct refuses any cap; a remux
+    // refuses any re-encode, which a bitrate cap always is and a height cap
+    // only below the source's height.
+    it('makes a remux with a bitrate cap a transcode that still copies the audio', () => {
+      expect(reconcileQualityCaps({ mode: 'remux', maxBitrate: 4_000_000 }, { sourceHeight: 720 }))
+        .toEqual({ mode: 'transcode', video: 'transcode', audio: 'copy', maxBitrate: 4_000_000 });
+    });
+
+    it('makes a remux capped below the source a transcode, and leaves one capped at or above it', () => {
+      expect(reconcileQualityCaps({ mode: 'remux', maxHeight: 720 }, { sourceHeight: 1080 }))
+        .toMatchObject({ mode: 'transcode', video: 'transcode', audio: 'copy' });
+      const legal = { mode: 'remux', video: 'copy', maxHeight: 1080 } as const;
+      expect(reconcileQualityCaps(legal, { sourceHeight: 1080 })).toBe(legal);
+      expect(reconcileQualityCaps({ ...legal, maxBitrate: 1 }, { sourceHeight: 1080 })).toMatchObject({ mode: 'transcode' });
+      expect(reconcileQualityCaps({ ...legal, mode: 'direct' }, { sourceHeight: 1080 })).toMatchObject({ mode: 'transcode' });
+    });
+
+    it('leaves a remux with a height cap alone when the source height is not known', () => {
+      // A recovery restates a session's preferences, and the node accepted
+      // these: re-encoding would cost the viewer quality for nothing.
+      const restated = { mode: 'remux', maxHeight: 1080 } as const;
+      expect(reconcileQualityCaps(restated)).toBe(restated);
+    });
+
+    it('keeps an audio instruction the caller gave', () => {
+      expect(reconcileQualityCaps({ mode: 'remux', audio: 'transcode', maxBitrate: 1 })).toMatchObject({ audio: 'transcode' });
+    });
+
+    it('reads what is playing for an update that names no mode', () => {
+      expect(reconcileQualityCaps({ maxHeight: 720 }, { mode: 'direct', video: 'copy', sourceHeight: 1080 }))
+        .toEqual({ mode: 'transcode', video: 'transcode', maxHeight: 720 });
+      // A transcode that copies the video keeps its audio instruction, so no mode is named.
+      expect(reconcileQualityCaps({ maxHeight: 720 }, { mode: 'transcode', video: 'copy', sourceHeight: 1080 }))
+        .toEqual({ video: 'transcode', maxHeight: 720 });
+      const already = { maxHeight: 720 };
+      expect(reconcileQualityCaps(already, { mode: 'transcode', video: 'transcode', sourceHeight: 1080 })).toBe(already);
+    });
+
+    it('does nothing where a cap is lifted', () => {
+      const lifted = { maxHeight: null, maxBitrate: null };
+      expect(reconcileQualityCaps(lifted, { mode: 'remux', video: 'copy', sourceHeight: 1080 })).toBe(lifted);
+    });
   });
 
   it('turns a capped direct instruction into a transcode', async () => {

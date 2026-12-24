@@ -8,6 +8,16 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A quality cap picked during Direct Play or a remux (2026-12-24)
+
+The web and Tizen TV pickers, on a node that lists only heights, send `{ maxHeight: 720 }` with no mode. Core sent it as it was, and by `playback.cpp:531-594` the node refuses it while a copy plays. Read, not run against a node.
+
+- `reconcileQualityCaps` now takes what is playing and the source's height, and is applied to PATCHes (`drainMutations`, `preparePlaybackPatch`) and to a start with facts, as well as in the resolver. The change names its container and streams, and the snapshot reports a transcode, or the copy again if the node refuses.
+- A remux it changes becomes a transcode that copies the audio. It used to stay `mode: remux` with `video: transcode`, which the node always refuses, and a test had pinned that.
+- The register's note ("it should become a transcode") was too wide: a height cap the source already meets is legal on a remux.
+
+12 new tests and one corrected, 8 seen red first; ten rules broken one at a time, all caught after three assertions were added. Gate: 1785 tests in 95 files, type check, no-DOM check and build.
+
 ## Downloads in core (2026-12-24)
 
 The phone's download list and queue, reworked (Tom: "Downloads only"). Shape agreed with the phone. `DownloadStore(clientId, storage, now)` holds the records; `DownloadQueue` fetches, over the host's `DownloadFiles` (fetch, list, remove), the facts, the session calls and a clock, all handed in.

@@ -103,6 +103,13 @@ Do not reconstruct it either. Stripping core's prefixes means matching on core's
 
 And a host must still decide what to *say*. A session holding no roles is reported faithfully by `sessionLockedOut`, but the remedy is the actionable half: it usually means signing in again, not finding an administrator, and only the host knows which of those its viewer can do.
 
+## Downloads and the music library
+
+Both are state with rules but no words and no file access; the host words, draws and stores.
+
+- `DownloadStore` keeps the device's download records, and `DownloadQueue` fetches them one at a time. The host supplies `DownloadFiles` (`fetch`, `list`, `remove`). `fetch` must reject any response that is not a success, or an error body is saved as the film. Call `resume()` when the host can carry on and `stop()` when it drops the queue. `getSnapshot().held` says why nothing is moving (`unreachable`, `busy` or `signed-out`), and bytes so far are only in `live`.
+- `MusicLibraryStore` keeps an account's favourites, play counts and recently played, and `MusicPlayCounter` decides what counts as a play.
+
 ## What a host supplies
 
 Presentation, navigation, React, the web `hls.js` player and any Service Worker read-ahead stay with the host. Beyond implementing `Player`, a host provides:

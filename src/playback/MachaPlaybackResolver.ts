@@ -10,7 +10,7 @@ import type { MediaSummary, PlaybackCapabilities, PlaybackMode, PlaybackSource }
 import { ENDPOINT_TRANSPORT_ALLOWANCE_MS } from './PlaybackResolver.js';
 import type {
   PlaybackOptions,
-  PlaybackPreferencesUpdate,
+  PlaybackPreferencesUpdate, PlaybackTransform,
   PlaybackRequestOptions,
   PlaybackResolver,
   PlaybackSession,
@@ -528,30 +528,50 @@ function requiredMode(mode: PlaybackMode | 'choose' | undefined): PlaybackMode {
   return mode;
 }
 
+/** What `reconcileQualityCaps` may know beyond the preferences themselves. */
+export interface QualityCapContext {
+  /** The mode playing now, for an update that names none. */
+  mode?: PlaybackMode;
+  /** What is done to the video now, for an update that names no mode. */
+  video?: PlaybackTransform;
+  /** The height of the source's video, where it is known. */
+  sourceHeight?: number;
+}
+
 /**
  * Resolve the one contradiction the server rejects outright.
  *
- * A copy instruction cannot be combined with `max_height` or `max_bitrate`:
- * copying is passing the encoded stream through untouched, so there is no
- * step at which a cap could be applied, and the server returns 400 rather
- * than silently ignoring one of them. Asking to cap quality is asking to
- * re-encode, so the cap wins and the video is transcoded.
+ * A copy cannot be combined with a quality cap: copying passes the encoded
+ * stream through untouched, so there is no step at which a cap could be
+ * applied, and the server returns 400 rather than silently ignoring one of
+ * them. Asking to cap quality is asking to re-encode, so the cap wins and the
+ * video is transcoded. A remux that re-encodes anything is refused too, so it
+ * becomes a transcode that still copies the audio.
+ *
+ * The server allows a copy under a height cap the source already meets, and
+ * that is left alone: re-encoding would cost quality for nothing. So is a
+ * remux with a height cap when the source's height is not known, because a
+ * recovery restates such a pair from a session the node accepted.
  *
  * Resolved here rather than left to each caller because the two halves
  * usually come from different places (the cap from a viewer's quality
- * picker, the copy from `choosePlaybackInstruction`), so neither author sees
- * the contradiction they are creating.
+ * picker, the copy from `choosePlaybackInstruction` or from what is already
+ * playing), so neither author sees the contradiction they are creating.
  */
-export function reconcileQualityCaps(preferences: PlaybackPreferencesUpdate): PlaybackPreferencesUpdate {
-  const capped = (preferences.maxHeight ?? null) !== null || (preferences.maxBitrate ?? null) !== null;
-  if (!capped) return preferences;
-  if (preferences.video !== 'copy' && preferences.mode !== 'direct') return preferences;
-  if (preferences.mode === 'choose') return preferences;
-  return {
-    ...preferences,
-    video: 'transcode',
-    mode: preferences.mode === 'direct' ? 'transcode' : preferences.mode,
-  };
+export function reconcileQualityCaps(preferences: PlaybackPreferencesUpdate, context: QualityCapContext = {}): PlaybackPreferencesUpdate {
+  const { maxHeight = null, maxBitrate = null } = preferences;
+  if ((maxHeight === null && maxBitrate === null) || preferences.mode === 'choose') return preferences;
+  const mode = preferences.mode ?? context.mode;
+  const { sourceHeight } = context;
+  // Direct refuses every cap, whatever the height.
+  if (mode !== 'direct' && maxBitrate === null) {
+    if (sourceHeight !== undefined && maxHeight !== null && maxHeight >= sourceHeight) return preferences;
+    if (sourceHeight === undefined && mode === 'remux' && preferences.video === undefined) return preferences;
+  }
+  if (mode === 'direct') return { ...preferences, mode: 'transcode', video: 'transcode' };
+  if (mode === 'remux') return { ...preferences, mode: 'transcode', video: 'transcode', audio: preferences.audio ?? 'copy' };
+  const video = preferences.video ?? (preferences.mode === undefined ? context.video : undefined);
+  return video === 'copy' ? { ...preferences, video: 'transcode' } : preferences;
 }
 
 function wirePreferences(preferences?: PlaybackPreferencesUpdate): Record<string, unknown> | undefined {
