@@ -32,7 +32,7 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from `38c1235`; the `refused` kind and the start-cost estimate (see `COMPLETED.md`) are in `src` only. The phone's APK is built and it has cleared a rebuild. One rebuild will carry these and the player contract; tell Tizen TV before it, as it lands under whatever bundle is being built through the link.
+`dist` is built from `38c1235`; the `refused` kind and the start-cost estimate (see `COMPLETED.md`) are in `src` only. The phone's APK is built and it has cleared a rebuild. One rebuild will carry these, the player contract and the music library; the phone waits on it for both; tell Tizen TV before it, as it lands under whatever bundle is being built through the link.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
