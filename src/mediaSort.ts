@@ -109,9 +109,6 @@ export async function orderMediaInSlices(
 /**
  * The order to ask `CatalogueListApi` for, to page a list as `key` sorts it.
  * None for relevance, which only a search has.
- *
- * `recent` differs in one way: the server orders by when a title was first
- * added, and `newestCatalogueFirst` by when its entry last changed.
  */
 export function catalogueSortFor(key: MediaSortKey): CatalogueSort | undefined {
   switch (key) {

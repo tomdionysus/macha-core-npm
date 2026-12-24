@@ -8,6 +8,18 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Core against the final 0.98.0 list contract (2026-12-24, `0175651` and the commit after it, not released)
+
+Found by reading core against `../macha/docs/api.md`; two of them would have broken on the first 0.98.0 node:
+- Named items went as `ids=a,b` with a `limit`; the server takes `ids=a&ids=b` and refuses any other parameter.
+- A shard that holds nothing has a `null` id, and core refused the whole shard list for it.
+- Whole lists page by title now: one starts again up to three times on `stale_cursor`, and keeps an id once.
+- `parent`, `author`, `series` and the sort `number` on a page; a child without a number last in `details`; the shard cache by `sort_title`; `recent` by `added_ns` where the node sends it.
+
+The server's PUT ignores fields it does not know and keeps its own `added_ns` (read in its source), so an item sent back whole is safe.
+
+Gate: 1690 tests in 92 files, typecheck, `lint:platform`, build and `dist:check` pass; each new test seen red first. Fakes only: no node serves the contract yet.
+
 ## Whole lists read in pages (2026-12-23, `008a8ec`, not released)
 
 `MachaCatalogueApi.list` with no parent, author or series reads `WHOLE_LIST_PAGE` (200) items at a time by `limit` and `cursor`, from one node. A page that fails fails the list, so the next node starts it again and no part is ever answered. A cursor that comes round again is a `502`. A node that ignores `limit` answers everything in one, as before. **Gate:** 1680 tests in 92 files, typecheck and `lint:platform`; four of the five new tests red first, the fifth (a node that ignores `limit`) held before and after. Not tested against a real node by core; the phone ran it against live macnessa:

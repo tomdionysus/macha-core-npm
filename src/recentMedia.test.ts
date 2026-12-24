@@ -14,6 +14,14 @@ describe('newestCatalogueFirst', () => {
   });
 });
 
+describe('ordering by when a title was added', () => {
+  it('leaves a title where it was added when its entry changes later', () => {
+    const added = (id: string, catalogueAddedNs: number, catalogueUpdatedNs: number) => ({ ...item(id, catalogueUpdatedNs), catalogueAddedNs });
+    const ordered = newestCatalogueFirst([added('edited', 10, 99), added('newest', 30, 30), added('middle', 20, 20)]);
+    expect(ordered.map((entry) => entry.id)).toEqual(['newest', 'middle', 'edited']);
+  });
+});
+
 describe('ordering when the server gives no chronology', () => {
   it('falls back to title when two items share a timestamp', () => {
     // Without a stable tiebreak the Home rows reshuffle between renders for

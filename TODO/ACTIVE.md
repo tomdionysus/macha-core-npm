@@ -8,15 +8,10 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**In hand: core against the final 0.98.0 list contract** (Macha, 2026-12-24: final and built, not released or deployed; nodes run 0.97.3). The contract is `../macha/docs/api.md`, "Catalogue lists" and "Catalogue change feed"; it wins over what this file says below. Items 1 to 6 are done, each test seen red first: 1689 tests in 92 files, typecheck and `lint:platform` pass; against fakes only. The phone and Tizen TV are told of the `dist` rebuild. In order:
-1. `itemsById` (`MachaCatalogueApi.ts`): send `?ids=a&ids=b` and nothing else. Core sends `ids=a,b&limit=`, which 0.98.0 refuses.
-2. A shard that holds nothing has the id `null`: `shardListFrom` refuses it today. Type it `string | null`; `CatalogueShardCache` asks nothing for it, drops what that index held, leaves it out of progress and of `store.keep`.
-3. `wholeList`: lists come in title order now and a cursor can be refused, so start again on `stale_cursor`, a bounded number of times, and keep an id once.
-4. Add `parent`, `author`, `series` and the sort `number` to `CataloguePageQuery`; `FakeCatalogueLists` refuses them. In `MachaMediaApi.details`, a missing season, episode or track number goes last, not first as 0 (test still to write).
-5. `CatalogueShardCache` orders by `sort_title`, or `title` where that is empty.
-6. Comments that say otherwise: `STALE_CURSOR_CODE` (other articles too), `CatalogueShardItem` (no `effective_artwork`, `ancestors` or `references` either), `wholeList` and `MediaApi.ts:14` (id order).
-7. Gate: each new test red first, `typecheck`, `lint:platform`, the suite, build, `dist:check`. Tell the phone and Tizen TV before `dist` is rebuilt.
-8. Answer Macha: what core changed; no web client session is known here; and ask for a `limit` beside `ids`, since without one a 0.97.3 node, which ignores `ids`, answers its whole catalogue (16.9 MB) during a rolling upgrade.
+**Core matches the final 0.98.0 list contract** (`0175651`, on `develop`; `../macha/docs/api.md` wins over this file). Tested on fakes only: the contract is built and not released, and nodes run 0.97.3. Left:
+1. Run the cases of `CatalogueListApi.test.ts` against a real node (waits on a node with 0.98.0).
+2. Macha was asked, 2026-12-24, to accept `limit` beside `ids`. If it does, `itemsById` sends it again.
+3. Tell web and Android TV of the articles change as each session starts; Macha was told no web session is known here.
 
 **Whole lists and Home's pause: core's part is done** (2026-12-23), not released. Lists are mapped and sorted in slices (`3394a34`) and read in pages of 200 (`008a8ec`); A85 timings in `COMPLETED.md`. Home's pause at launch was the phone drawing its rails, not core: it began 1 ms after `home()` resolved. The phone mended it in its `f08c13b` (245-255 ms to 123-129, its figures). The other launch pauses are the phone's too. Its A85 runs a build of its `develop` `01174f5` on `dist` `008a8ec`, which is before `f08c13b`; Tom's S23 is on 0.14.1, with none of this.
 
@@ -160,7 +155,7 @@ Decided:
 - **`catalogueSortFor(key)`** (core, 2026-12-23, asked by Tizen TV): the order to page a list in for a `MediaSortKey`, so no client writes its own map. None for `relevance`.
 - **`ids` goes without a bound** (core, 2026-12-24): the server refuses any other parameter beside it, so a node before 0.98.0 answers its whole catalogue before core sees it is too old. Accepted for a rolling upgrade; Macha asked to allow `limit`.
 - **A whole list starts again on `stale_cursor`, at most three times, and keeps an id once** (core, 2026-12-24): lists page by title now, so new articles or a new title can move items between pages.
-- **Open, `recent`:** the server's `-added` is by first added, while `newestCatalogueFirst` uses `updated_ns`, so a re-catalogued title moves to the top of a whole list and not of a paged one. When a node sends `added_ns`, order whole lists by it too, and by `updated_ns` only without it.
+- **`recent` is by `added_ns`** (core, 2026-12-24), as the server's `-added`, and by `updated_ns` only where a node does not send it. So a re-catalogued title no longer moves to the top of a whole list.
 - **Open, `sort_title`:** the server and the shard cache sort on it, and core's whole lists on the title shown, so a title with a different `sort_title` can sit elsewhere in a paged list.
 - **Ties** (Macha, 2026-12-23): in `-year` and `-added` they stay in ascending title order, then id; only `-title` reverses fully. As core and its fake have it.
 - **How:** tests from the spec, each seen red first; bounded readers; a deadline on every call; transport and clock handed in; no release without Tom's yes.

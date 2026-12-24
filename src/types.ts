@@ -125,8 +125,10 @@ export interface MediaSummary {
   /** A book's authors, series and publication facts; on a `book` only. Resolved by the media API. */
   bookContext?: BookContext;
 
-  /** Catalogue `updated_ns`, currently the server's only chronology signal for Home recency ordering. */
+  /** Catalogue `updated_ns`: when the entry last changed. */
   catalogueUpdatedNs?: number;
+  /** Catalogue `added_ns`: when the title was first added (server 0.98.0). Absent from an older server. */
+  catalogueAddedNs?: number;
 
   /** The catalogue's `availability` (server 0.83.0); absent from an older server. What to show is the client's. */
   availability?: Availability;

@@ -1,17 +1,20 @@
 import type { MediaSummary } from './types.js';
 
 /**
- * Order Home-page catalogue rows by the newest chronology signal currently
- * supplied by the server. The wire model exposes catalogue updated_ns rather
- * than a separate immutable ingest timestamp, so keep that distinction visible
- * in the MediaSummary field name.
+ * Newest first by when each title was added, as the server's `-added` has it.
+ * A server older than 0.98.0 does not say, and there it is by when the entry
+ * last changed.
  */
 export function newestCatalogueFirst(items: readonly MediaSummary[]): MediaSummary[] {
   return [...items].sort(compareNewestCatalogue);
 }
 
 export function compareNewestCatalogue(left: MediaSummary, right: MediaSummary): number {
-  const timestamp = (right.catalogueUpdatedNs ?? 0) - (left.catalogueUpdatedNs ?? 0);
+  const timestamp = addedOrChanged(right) - addedOrChanged(left);
   if (timestamp !== 0) return timestamp;
   return left.title.localeCompare(right.title) || left.id.localeCompare(right.id);
+}
+
+function addedOrChanged(item: MediaSummary): number {
+  return item.catalogueAddedNs ?? item.catalogueUpdatedNs ?? 0;
 }

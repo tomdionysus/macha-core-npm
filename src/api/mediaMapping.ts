@@ -175,6 +175,7 @@ export function mediaSummary(item: CatalogueItem): MediaSummary {
     trackNumber: optionalNumber(item.track_number),
     mediaIds: [...item.media_ids],
     catalogueUpdatedNs: item.updated_ns,
+    ...(item.added_ns === undefined ? {} : { catalogueAddedNs: item.added_ns }),
     // Placeholder until Macha exposes a full date from the metadata provider.
     releaseDate: undefined,
     ...availabilityOf(item),

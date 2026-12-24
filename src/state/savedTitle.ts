@@ -10,7 +10,7 @@ import type { MediaSummary } from '../types.js';
  * - `synopsis`, free text of any length that no list row draws;
  * - `availability` and `availabilityMembers`, which are how things stand now
  *   (see `withoutAvailability`);
- * - `catalogueUpdatedNs` and `releaseDate`, which order and describe a
+ * - `catalogueUpdatedNs`, `catalogueAddedNs` and `releaseDate`, which order and describe a
  *   catalogue, not a list the viewer made.
  *
  * Tom, 2026-10-04: saved playlists store slim entries, and it "needs to just
@@ -19,10 +19,15 @@ import type { MediaSummary } from '../types.js';
  * authenticated candidates remain, which is the open refresh question, not
  * this one.
  */
-export type SavedTitle = Omit<MediaSummary, 'synopsis' | 'catalogueUpdatedNs' | 'releaseDate' | 'availability' | 'availabilityMembers'>;
+export type SavedTitle = Omit<
+  MediaSummary,
+  'synopsis' | 'catalogueUpdatedNs' | 'catalogueAddedNs' | 'releaseDate' | 'availability' | 'availabilityMembers'
+>;
 
 export function savedTitle(item: MediaSummary): SavedTitle {
-  const { synopsis: _synopsis, catalogueUpdatedNs: _updated, releaseDate: _release, ...rest } = withoutAvailability(item);
+  const {
+    synopsis: _synopsis, catalogueUpdatedNs: _updated, catalogueAddedNs: _added, releaseDate: _release, ...rest
+  } = withoutAvailability(item);
   return rest;
 }
 

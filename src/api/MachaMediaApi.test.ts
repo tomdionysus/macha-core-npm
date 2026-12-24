@@ -232,14 +232,14 @@ describe('MachaMediaApi', () => {
     })]);
   });
 
-  it('preserves catalogue updated_ns for Home recency ordering', async () => {
+  it('keeps when a title was added and last changed, for Home recency ordering', async () => {
     const catalogue = new FakeCatalogue();
     catalogue.list = (kind?: CatalogueKind) => kind === 'movie'
-      ? Promise.resolve([catalogueItem('recent', 'movie', { updated_ns: 123456789 })])
+      ? Promise.resolve([catalogueItem('recent', 'movie', { updated_ns: 123456789, added_ns: 1234 })])
       : Promise.resolve([]);
     const api = new MachaMediaApi(catalogue, AT_ONCE);
     const movies = await api.movies();
-    expect(movies[0]?.catalogueUpdatedNs).toBe(123456789);
+    expect(movies[0]).toMatchObject({ catalogueUpdatedNs: 123456789, catalogueAddedNs: 1234 });
   });
 
   it('coalesces non-cancellable artwork demand and caches the completed blob', async () => {
