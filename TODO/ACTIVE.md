@@ -15,7 +15,7 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too, and the phone has checked its types and tests against them; it adopts them after its launch work. In hand: the low register (below). Its coordinator entries are done (`08f2ffd`). Next are the entries marked *Read, real, not mended*, in order, then *Not yet read*; each fixed only if real and with a test seen red. Then the coverage gaps.
+3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too, and the phone has checked its types and tests against them; it adopts them after its launch work. In hand: the low register (below). Its coordinator entries (`08f2ffd`) and the first six of the rest are done (`1954f43`, `f8d0029`, `970c02f`). Next is the entry marked *Read, real, not mended*, a body with no deadline, which matters more than the rest; then *Not yet read*; each fixed only if real and with a test seen red. Then the coverage gaps.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -32,7 +32,7 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from the cooling order commit (2026-12-24, `dist:hash` `173b441eeaa1`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend the two standby mends, and load and deadlines kept for every address of a node. No device has a build with these.
+`dist` is built from the cooling order commit (2026-12-24, `dist:hash` `173b441eeaa1`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, and the three mends of `f8d0029` and `970c02f`. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Not written yet; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
@@ -220,9 +220,10 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **The low-priority register**, being checked against the code (from 2026-12-24; its own text and line numbers are of September). *(archive: "Low: the register", "Coverage")*
   - Settled, nothing to do: a catalogue that is not ready no longer cools the node (`catalogue_unavailable` is uncharged, `83c53e9`); the health probe does not rely on `no-store` (its URL is unique); `dolby_vision_profile: 0` never arrives, as the server sends the field only when it is not zero (`playback.cpp:645`, and its `streaming.md`). The 8 s transcode standby window is deliberate, with its reason at the constant, so the web's note that core "has to widen" it is out of date.
   - Still there: `ARTWORK_ENDPOINT_TIMEOUT_MS` equals the inner request timeout; `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.
-  - Read, real, not mended: none left of the first six (all six mended 2026-12-24).
+  - Read, real, not mended (2026-12-24; no test yet): **a body has no deadline.** `fetchWithTimeout` stops its timer, and stops listening to the caller's signal, once the headers arrive, and every API then reads its body outside it (catalogue, manage, acquisition, users, status, session). A node that stalls mid-body leaves the call waiting for ever, with no failover, and a caller that aborts is not heard. Seen in part: with the health probe's body read moved outside the call, its test never finished. The session mint is the worst case, since every request waits on it.
+    - To settle first: the budget for a body. Eight seconds in all would fail a long list on a slow link that is still arriving; a body from `json()` shows no progress to time by. Read what the lists weigh, and `EndpointBandwidth`'s slowest useful link, before choosing.
   - Read, to be judged: a failed probe cools a node for 0.5 s and the next probe is 10 s away, so it is ready again long before it is asked. `lapsed` now covers a node that goes on failing.
-  - Not yet read: abort signals on the acquisition and manage calls; `no-store` alone in `MachaManageApi.ts`; the `macha-client-bandwidth:` key. The other hyphenated keys have moved, with the old names adopted on read (`configuration.ts:11`).
+  - Not yet read: abort signals on the acquisition calls (the manage calls take none, read 2026-12-24); `no-store` alone in `MachaManageApi.ts`, where whether the server's answers can be reused from a cache is not checked; the `macha-client-bandwidth:` key. The other hyphenated keys have moved, with the old names adopted on read (`configuration.ts:11`).
   - Coverage measured 2026-12-24 on 1739 passing tests: statements 91.65%, branches 86.01%, functions 90.21% (2026-09-20: 94.99, 86.45, 93.12). Lowest by branch: `UsersApi` 44%, `ClusterStatusRouter` 60%, `ClusterAcquisitionApi` 67% (functions 14%), `hlsWalk` 70%, `books` 71%.
 
 ## With the clients
