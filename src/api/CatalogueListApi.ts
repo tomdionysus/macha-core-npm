@@ -2,8 +2,8 @@ import type { CatalogueItem, CatalogueKind } from './CatalogueApi.js';
 
 /**
  * The orders the server sorts a list in, `-` for descending. `title` is
- * `sort_title` without a leading article, compared by ICU with numbers in
- * numeric order. An item with no year is last both ways. Ties go by title,
+ * `sort_title`, or the title where that is empty, without a leading article,
+ * compared by ICU with numbers in numeric order. An item with no year is last both ways. Ties go by title,
  * then id.
  */
 export type CatalogueSort = 'title' | '-title' | 'year' | '-year' | 'added' | '-added';
@@ -15,14 +15,24 @@ export const CATALOGUE_SHARD_COUNT = 64;
 
 /** No node asked can sort, page or shard the catalogue: each is older than the routes. */
 export const CATALOGUE_LISTS_UNSUPPORTED_CODE = 'catalogue_lists_unsupported';
-/** `400`: the cursor was made under another ICU version. Start the list again. */
+/** `400`: the order has changed since the cursor was made (other articles, or another ICU version). Start the list again. */
 export const STALE_CURSOR_CODE = 'stale_cursor';
 /** `404`: the shard was superseded. Read the shard list again. */
 export const STALE_SHARD_CODE = 'stale_shard';
 
 export interface CataloguePageQuery {
   kind: CatalogueKind;
-  sort: CatalogueSort;
+  /**
+   * `number` is an item's place in its set: season, disc, episode and track,
+   * or its index in the series. It needs `parent` or `series`.
+   */
+  sort: CatalogueSort | 'number';
+  /** Only the children of this item. */
+  parent?: string;
+  /** Only the books naming this author. */
+  author?: string;
+  /** Only the books naming this series. */
+  series?: string;
   /** Capped at `MAX_CATALOGUE_PAGE`. */
   limit: number;
   /** Only titles starting with this; at most 256 bytes. */
@@ -53,8 +63,8 @@ export interface CataloguePage {
 
 export interface CatalogueShardRef {
   index: number;
-  /** SHA-256 of the shard: the same id is always the same content. */
-  id: string;
+  /** SHA-256 of the shard: the same id is always the same content. `null` when it holds nothing. */
+  id: string | null;
 }
 
 export interface CatalogueShardList {
@@ -67,7 +77,9 @@ export interface CatalogueShardList {
 }
 
 /** An item as a shard holds it: catalogue data only. Read `itemsById` for availability and artwork URLs. */
-export type CatalogueShardItem = Omit<CatalogueItem, 'availability' | 'availability_members'>;
+export type CatalogueShardItem = Omit<
+  CatalogueItem, 'availability' | 'availability_members' | 'effective_artwork' | 'ancestors' | 'references'
+>;
 
 /**
  * Catalogue lists the server sorts and pages, and the catalogue's content by

@@ -55,6 +55,9 @@ export class FakeCatalogueLists implements CatalogueListApi {
     if (query.offset !== undefined && query.cursor !== undefined) throw new MachaApiError('offset with cursor', 400, 'bad_query');
     if (query.titleFrom !== undefined && !query.sort.endsWith('title')) throw new MachaApiError('title_from needs a title sort', 400, 'bad_query');
     if (query.titlePrefix !== undefined) throw new Error('FakeCatalogueLists has no title_prefix.');
+    if (query.sort === 'number' || query.parent !== undefined || query.author !== undefined || query.series !== undefined) {
+      throw new Error('FakeCatalogueLists has no sets.');
+    }
     const total = query.kind === 'movie' ? this.count : 0;
     const from = query.titleFrom === undefined || total === 0 ? 0 : this.rankFrom(query.sort, query.titleFrom);
     const start = query.offset ?? Number(query.cursor ?? from);

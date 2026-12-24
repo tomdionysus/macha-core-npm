@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CatalogueKind } from './CatalogueApi.js';
-import type { CatalogueShardItem, CatalogueSort } from './CatalogueListApi.js';
+import type { CatalogueShardItem, CatalogueShardList, CatalogueSort } from './CatalogueListApi.js';
 import { CatalogueShardCache, type CatalogueShardStore } from './CatalogueShardCache.js';
 import { MachaApiError } from './MachaCatalogueApi.js';
 import { TimeSlices } from '../runtime/TimeSlices.js';
@@ -20,7 +20,7 @@ function item(id: string, title: string, kind: CatalogueKind = 'movie'): Catalog
 /** A catalogue of shards; the id of each names its content, as a hash would. */
 function catalogue(content: Record<string, CatalogueShardItem[]>) {
   const state = { ids: Object.keys(content), content, articles: ['the', 'a'] };
-  const shards = vi.fn(async () => ({
+  const shards = vi.fn(async (): Promise<CatalogueShardList> => ({
     root: state.ids.join(), shards: state.ids.map((id, index) => ({ index, id })), articles: state.articles,
   }));
   const shard = vi.fn(async (id: string) => {
@@ -70,6 +70,32 @@ describe('CatalogueShardCache', () => {
     await cache.refresh();
     expect(shard.mock.calls.map(([id]) => id)).toEqual(['a2']);
     expect(titles(await cache.find('movie', ''))).toEqual(['Aliens', 'Brazil']);
+  });
+
+  it('asks for no shard that holds nothing, and drops what one held before', async () => {
+    const { cache, shards, shard } = catalogue({ a: [item('1', 'Alien')], b: [item('2', 'Brazil')] });
+    const list = (second: string | null) => async () => ({
+      root: String(second), shards: [{ index: 0, id: 'a' }, { index: 1, id: second }, { index: 2, id: null }], articles: [],
+    });
+    const progress: number[][] = [];
+    shards.mockImplementation(list('b'));
+    await cache.refresh((left, total) => progress.push([left, total]));
+    expect(shard.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
+    expect(progress).toEqual([[2, 2], [1, 2], [0, 2]]);
+
+    shard.mockClear();
+    shards.mockImplementation(list(null));
+    await cache.refresh();
+    expect(shard).not.toHaveBeenCalled();
+    expect(titles(await cache.find('movie', ''))).toEqual(['Alien']);
+  });
+
+  it('orders by the sort title where there is one, as the server does', async () => {
+    const { cache } = catalogue({ a: [
+      { ...item('1', 'Zulu'), sort_title: 'Aardvark' }, { ...item('2', 'Brazil'), sort_title: '' }, item('3', 'Alien'),
+    ] });
+    await cache.refresh();
+    expect(titles(await cache.find('movie', ''))).toEqual(['Zulu', 'Alien', 'Brazil']);
   });
 
   it('finds the text anywhere in the title, whatever its case and accents, in title order', async () => {
@@ -312,6 +338,18 @@ describe('CatalogueShardCache with a store', () => {
     expect(shard.mock.calls.map(([id]) => id)).toEqual(['a2']);
     expect(titles(await restarted.find('movie', ''))).toEqual(['Aliens', 'Brazil']);
     expect([...store.held.keys()].sort()).toEqual(['a2', 'b']);
+  });
+
+  it('drops a shard from the store once it holds nothing', async () => {
+    const { shards, shard } = catalogue({ a: [item('1', 'Alien')], b: [item('2', 'Brazil')] });
+    const store = memory();
+    const cache = new CatalogueShardCache({ shards, shard }, unhurried(), store);
+    await cache.refresh();
+    const keep = vi.spyOn(store, 'keep');
+    shards.mockImplementation(async () => ({ root: 'r', shards: [{ index: 0, id: 'a' }, { index: 1, id: null }], articles: [] }));
+    await cache.refresh();
+    expect(keep.mock.calls).toEqual([[['a']]]);
+    expect([...store.held.keys()]).toEqual(['a']);
   });
 
   it('works on when every call of the store fails', async () => {

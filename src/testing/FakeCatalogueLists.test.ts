@@ -69,13 +69,13 @@ describe('FakeCatalogueLists', () => {
     const lists = new FakeCatalogueLists(200);
     const before = await lists.shards();
     expect(before.shards).toHaveLength(64);
-    const held = await Promise.all(before.shards.map(({ id }) => lists.shard(id)));
+    const held = await Promise.all(before.shards.map(({ id }) => lists.shard(id!)));
     expect(new Set(held.flat().map(({ id }) => id)).size).toBe(200);
     lists.change();
     const after = await lists.shards();
     expect(after.root).not.toBe(before.root);
     expect((await lists.page({ kind: 'movie', sort: 'title', limit: 1 })).root).toBe(after.root);
     expect(after.shards.filter(({ id }, index) => id !== before.shards[index]!.id)).toHaveLength(1);
-    await expect(lists.shard(before.shards[0]!.id)).rejects.toMatchObject({ status: 404, code: 'stale_shard' });
+    await expect(lists.shard(before.shards[0]!.id!)).rejects.toMatchObject({ status: 404, code: 'stale_shard' });
   });
 });

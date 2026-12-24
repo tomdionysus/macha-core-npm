@@ -100,6 +100,44 @@ describe('MachaCatalogueApi', () => {
     await expect(new MachaCatalogueApi('http://node.test').list('show')).rejects.toMatchObject({ status: 502, code: 'invalid_response' });
   });
 
+  const staleCursor = () => jsonResponse({ error: { code: 'stale_cursor' } }, { status: 400 });
+
+  it('starts a whole list again when the order changed as it was read', async () => {
+    const { all, asked, fetchMock } = pagingNode(WHOLE_LIST_PAGE * 2);
+    const answer = fetchMock.getMockImplementation()!;
+    let refused = false;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (refused || !url.includes('cursor=')) return answer(url, init);
+      refused = true;
+      return staleCursor();
+    });
+
+    const items = await new MachaCatalogueApi('http://node.test').list('movie');
+
+    expect(items.map(({ id }) => id)).toEqual(all.map(({ id }) => id));
+    expect(asked.map(({ searchParams }) => searchParams.has('cursor'))).toEqual([false, false, true]);
+  });
+
+  it('fails a whole list whose order never settles', async () => {
+    const { fetchMock } = pagingNode(WHOLE_LIST_PAGE * 2);
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (fetchMock.mock.calls.length > 20) throw new Error('still reading');
+      return url.includes('cursor=') ? staleCursor() : answer(url, init);
+    });
+
+    await expect(new MachaCatalogueApi('http://node.test').list('movie')).rejects.toMatchObject({ status: 400, code: 'stale_cursor' });
+  });
+
+  it('lists an item once when a new title moved it to a later page', async () => {
+    const pages = [[{ ...item, id: 'a' }, { ...item, id: 'b' }], [{ ...item, id: 'c' }, { ...item, id: 'a', title: 'Renamed' }]];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (
+      url.includes('cursor=') ? jsonResponse({ items: pages[1], next_cursor: null }) : jsonResponse({ items: pages[0], next_cursor: 'next' })
+    )));
+
+    expect((await new MachaCatalogueApi('http://node.test').list('show')).map(({ id }) => id)).toEqual(['a', 'b', 'c']);
+  });
+
   it('fails a whole list when a later page fails, never answering part of it', async () => {
     const { fetchMock } = pagingNode(WHOLE_LIST_PAGE * 2);
     const answer = fetchMock.getMockImplementation()!;

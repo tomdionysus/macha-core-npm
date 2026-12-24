@@ -1,6 +1,6 @@
 import type { CatalogueKind } from './CatalogueApi.js';
 import {
-  STALE_SHARD_CODE, type CatalogueListApi, type CatalogueShardItem, type CatalogueShardRef, type CatalogueSort,
+  STALE_SHARD_CODE, type CatalogueListApi, type CatalogueShardItem, type CatalogueSort,
 } from './CatalogueListApi.js';
 import { MachaApiError } from './MachaCatalogueApi.js';
 import { abortError, endIfAborted } from '../errors.js';
@@ -35,7 +35,7 @@ export interface CatalogueShardStore {
   keep(ids: readonly string[]): Promise<void>;
 }
 
-/** Shards still to be read, and shards in all: all of them the first time, a few after a change. */
+/** Shards still to be read, and shards that hold anything: all of them the first time, a few after a change. */
 export type ShardProgress = (left: number, total: number) => void;
 
 function isShardItem(value: unknown): value is CatalogueShardItem {
@@ -64,6 +64,12 @@ function comparison(sort: CatalogueSort): (a: Hit, b: Hit) => number {
 }
 
 type FoldedItems = readonly { item: CatalogueShardItem; title: string }[];
+
+/** A shard that holds something. */
+interface FilledShard {
+  index: number;
+  id: string;
+}
 
 interface HeldShard {
   id: string;
@@ -155,7 +161,7 @@ export class CatalogueShardCache {
     for (const { items } of [...this.held.values()]) {
       for (let index = 0; index < items.length; index += 1) {
         const { item, title } = items[index]!;
-        if (item.kind === kind && title.includes(wanted)) hits.push({ item, key: titleOrderKey(item.title, articles) });
+        if (item.kind === kind && title.includes(wanted)) hits.push({ item, key: titleOrderKey(item.sort_title || item.title, articles) });
         if (index % TITLES_A_LOOK === 0 && this.slices.due()) await this.slices.pause(signal);
       }
     }
@@ -176,10 +182,13 @@ export class CatalogueShardCache {
       const { shards, articles } = await this.source.shards(signal);
       endIfAborted(signal);
       this.words = articles;
-      const changed = shards.filter(({ index, id }) => this.held.get(index)?.id !== id);
-      const superseded = await this.read(changed, shards.length, signal, listeners);
+      const filled = shards.flatMap(({ index, id }): FilledShard[] => (id === null ? [] : [{ index, id }]));
+      let emptied = false;
+      for (const { index, id } of shards) if (id === null && this.held.delete(index)) emptied = true;
+      const changed = filled.filter(({ index, id }) => this.held.get(index)?.id !== id);
+      const superseded = await this.read(changed, filled.length, signal, listeners);
       if (!superseded) {
-        if (changed.length > 0) await this.store?.keep(shards.map(({ id }) => id)).catch(() => undefined);
+        if (changed.length > 0 || emptied) await this.store?.keep(filled.map(({ id }) => id)).catch(() => undefined);
         return;
       }
       if (lists >= MAX_LIST_READS) throw superseded;
@@ -188,7 +197,7 @@ export class CatalogueShardCache {
 
   /** Read these shards, a few at once. Answers the refusal if one had been superseded. */
   private async read(
-    changed: readonly CatalogueShardRef[],
+    changed: readonly FilledShard[],
     total: number,
     signal: AbortSignal,
     listeners: ReadonlySet<ShardProgress>,

@@ -82,6 +82,19 @@ describe('sorted catalogue lists, one node', () => {
       .rejects.toMatchObject({ code: CATALOGUE_LISTS_UNSUPPORTED_CODE });
   });
 
+  it('asks for the members of a set by their number, or the books of an author or a series', async () => {
+    const asked = nodes({ a: () => response({ items: [], total: 0, offset: 0, root: 'r', next_cursor: null }) });
+    const api = new MachaCatalogueApi('http://a');
+    await api.page({ kind: 'episode', sort: 'number', parent: 's1', limit: 5 });
+    await api.page({ kind: 'book', sort: 'year', author: 'au', limit: 5 });
+    await api.page({ kind: 'book', sort: 'number', series: 'se', limit: 5 });
+    expect(asked.map((url) => Object.fromEntries(url.searchParams))).toEqual([
+      { type: 'episode', sort: 'number', parent: 's1', limit: '5' },
+      { type: 'book', sort: 'year', author: 'au', limit: '5' },
+      { type: 'book', sort: 'number', series: 'se', limit: '5' },
+    ]);
+  });
+
   it('never asks for more than the server allows in a page', async () => {
     const asked = nodes({ a: () => response({ items: [], total: 0, offset: 0, root: 'r', next_cursor: null }) });
     await new MachaCatalogueApi('http://a').page({ kind: 'movie', sort: 'title', limit: 5_000 });
@@ -96,19 +109,19 @@ describe('sorted catalogue lists, one node', () => {
 
   it('reads items by id, a bounded number to a request, and asks nothing for none', async () => {
     const ids = Array.from({ length: MAX_CATALOGUE_IDS + 1 }, (_, index) => `t${index}`);
-    const asked = nodes({ a: (url) => response({ items: url.searchParams.get('ids')!.split(',').map((id) => item(id)) }) });
+    const asked = nodes({ a: (url) => response({ items: url.searchParams.getAll('ids').map((id) => item(id)) }) });
     const api = new MachaCatalogueApi('http://a');
     await expect(api.itemsById([])).resolves.toEqual([]);
     expect(asked).toHaveLength(0);
     expect((await api.itemsById(ids)).map(({ id }) => id)).toEqual(ids);
-    expect(asked.map((url) => url.searchParams.get('ids')!.split(',').length)).toEqual([MAX_CATALOGUE_IDS, 1]);
+    expect(asked.map((url) => url.searchParams.getAll('ids').length)).toEqual([MAX_CATALOGUE_IDS, 1]);
+    // `ids` with any other parameter is `400 bad_query`.
+    expect(asked.map((url) => [...new Set(url.searchParams.keys())])).toEqual([['ids'], ['ids']]);
   });
 
   it('reads items it did not ask for as a node that ignored the ids', async () => {
-    const asked = nodes({ a: () => response({ items: [item('other')], next_cursor: 'other' }) });
+    nodes({ a: () => response({ items: [item('other')], next_cursor: 'other' }) });
     await expect(new MachaCatalogueApi('http://a').itemsById(['t1'])).rejects.toMatchObject({ code: CATALOGUE_LISTS_UNSUPPORTED_CODE });
-    // Bounded, or a node that ignores `ids` answers the whole catalogue.
-    expect(asked[0]!.searchParams.get('limit')).toBe('1');
   });
 
   it('reads the shard list with the articles, and a shard', async () => {
@@ -119,6 +132,12 @@ describe('sorted catalogue lists, one node', () => {
     await expect(api.shards()).resolves.toEqual({ root: 'r', shards: SHARDS, articles: ['the', 'le'] });
     expect((await api.shard('sha-3'))[0]).toMatchObject({ id: 't1', added_ns: 5 });
     expect(asked[1]!.pathname).toBe('/api/v1/catalogue/shards/sha-3');
+  });
+
+  it('takes a shard that holds nothing, which has no id', async () => {
+    const shards = [...SHARDS.slice(0, 63), { index: 63, id: null }];
+    nodes({ a: () => response({ root: 'r', shards, articles: [] }) });
+    await expect(new MachaCatalogueApi('http://a').shards()).resolves.toEqual({ root: 'r', shards, articles: [] });
   });
 
   it.each([

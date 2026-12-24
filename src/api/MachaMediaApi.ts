@@ -123,6 +123,11 @@ function bookReferences(items: readonly CatalogueItem[]): string[] {
     .flatMap((item) => [...(item.author_ids ?? []), ...(item.series ?? []).map((entry) => entry.series_id)]);
 }
 
+/** An item's place in its set. One without a number goes last, as the server puts it. */
+function place(number: number | null): number {
+  return number ?? Number.MAX_SAFE_INTEGER;
+}
+
 export class MachaMediaApi implements MediaApi {
   private readonly artworkCache = new Map<string, Blob>();
   private readonly artworkRequests = new Map<string, Promise<Blob>>();
@@ -231,9 +236,9 @@ export class MachaMediaApi implements MediaApi {
 
     if (item.kind === 'show') {
       const seasonItems = await this.catalogue.list('season', item.id, signal);
-      const seasons = seasonItems
-        .map((seasonItem) => seasonSummary(seasonItem, item.id))
-        .sort((a, b) => a.seasonNumber - b.seasonNumber);
+      const seasons = [...seasonItems]
+        .sort((a, b) => place(a.season_number) - place(b.season_number))
+        .map((seasonItem) => seasonSummary(seasonItem, item.id));
       return {
         ...mediaSummary(item),
         kind: 'show',
@@ -246,9 +251,9 @@ export class MachaMediaApi implements MediaApi {
         this.catalogue.get(this.parentId(item), signal),
         this.catalogue.list('episode', item.id, signal),
       ]);
-      const episodes = episodeItems
-        .map((episode) => episodeSummary(episode, item, show))
-        .sort((a, b) => a.episodeNumber - b.episodeNumber);
+      const episodes = [...episodeItems]
+        .sort((a, b) => place(a.episode_number) - place(b.episode_number))
+        .map((episode) => episodeSummary(episode, item, show));
       return {
         ...seasonSummary(item, show.id),
         episodes,
@@ -280,9 +285,9 @@ export class MachaMediaApi implements MediaApi {
       if (signal?.aborted) throw abortReason(signal);
       const context = musicContext(item, artist);
       const album = { ...mediaSummary(item), musicContext: context };
-      const tracks = trackItems
-        .map((track) => ({ ...mediaSummary(track), musicContext: context }))
-        .sort((a, b) => (a.discNumber ?? 1) - (b.discNumber ?? 1) || (a.trackNumber ?? 0) - (b.trackNumber ?? 0));
+      const tracks = [...trackItems]
+        .sort((a, b) => (a.disc_number ?? 1) - (b.disc_number ?? 1) || place(a.track_number) - place(b.track_number))
+        .map((track) => ({ ...mediaSummary(track), musicContext: context }));
       return {
         ...album,
         kind: 'album',

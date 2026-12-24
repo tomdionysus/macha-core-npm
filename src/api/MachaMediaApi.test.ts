@@ -197,6 +197,29 @@ describe('MachaMediaApi', () => {
     expect(album.tracks[0].artwork).toEqual({ poster: { id: 'album-effective-art', mimeType: 'image/jpeg' } });
   });
 
+  it('puts a season, an episode or a track without a number last, and specials first', async () => {
+    const members: Partial<Record<CatalogueKind, CatalogueItem[]>> = {
+      season: [catalogueItem('unnumbered', 'season'), catalogueItem('one', 'season', { season_number: 1 }), catalogueItem('specials', 'season', { season_number: 0 })],
+      episode: [catalogueItem('unnumbered', 'episode'), catalogueItem('two', 'episode', { episode_number: 2 }), catalogueItem('one', 'episode', { episode_number: 1 })],
+      track: [
+        catalogueItem('second-disc', 'track', { disc_number: 2, track_number: 1 }), catalogueItem('unnumbered', 'track'),
+        catalogueItem('one', 'track', { track_number: 1 }),
+      ],
+    };
+    const catalogue = new FakeCatalogue();
+    catalogue.list = async (kind) => members[kind!] ?? [];
+    const api = new MachaMediaApi(catalogue, AT_ONCE);
+    const ids = (items: readonly { id: string }[]) => items.map(({ id }) => id);
+
+    const show = await api.details('show');
+    const season = await api.details('season-1');
+    const album = await api.details('album-1');
+
+    expect('seasons' in show && ids(show.seasons)).toEqual(['specials', 'one', 'unnumbered']);
+    expect('episodes' in season && ids(season.episodes)).toEqual(['one', 'two', 'unnumbered']);
+    expect('tracks' in album && ids(album.tracks)).toEqual(['one', 'unnumbered', 'second-disc']);
+  });
+
   it('lists tracks directly for the top-level Music tracks grid', async () => {
     const api = new MachaMediaApi(new FakeCatalogue(), AT_ONCE);
     const tracks = await api.tracks();

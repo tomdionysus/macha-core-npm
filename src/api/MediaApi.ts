@@ -11,12 +11,13 @@ export interface MediaSearchOptions {
  * UI-facing catalogue facade. It contains no playback or per-client state.
  *
  * **Order.** `home`, `movies`, `shows`, `artists`, `albums`, `tracks`,
- * `books`, `authors` and `bookSeries` answer in the server's order, which
- * from server 0.90.18 is catalogue id, not title. A host that shows one sorts
- * it, with `orderMediaInSlices` (or `orderMedia`, for a short one) and the
- * sorts in `mediaSort`. `details` orders its children itself: seasons and episodes by number, albums by year then title,
- * tracks by disc then track, an author's books by publication, a series'
- * books by their place in it. `search` keeps the server's relevance ranking.
+ * `books`, `authors` and `bookSeries` answer in the server's order: by
+ * title from server 0.98.0, by catalogue id before. A host that shows one
+ * sorts it, with `orderMediaInSlices` (or `orderMedia`, for a short one) and
+ * the sorts in `mediaSort`. `details` orders its children itself: seasons and
+ * episodes by number, albums by year then title, tracks by disc then track,
+ * an author's books by publication, a series' books by their place in it.
+ * A child without a number goes last. `search` keeps the server's relevance ranking.
  */
 export interface MediaApi {
   status(signal?: AbortSignal): Promise<CatalogueStatus>;

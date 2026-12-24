@@ -26,7 +26,7 @@ import type {
   MediaSegment,
 } from './CatalogueApi.js';
 import {
-  CATALOGUE_LISTS_UNSUPPORTED_CODE, CATALOGUE_SHARD_COUNT, MAX_CATALOGUE_IDS, MAX_CATALOGUE_PAGE, STALE_SHARD_CODE,
+  CATALOGUE_LISTS_UNSUPPORTED_CODE, CATALOGUE_SHARD_COUNT, MAX_CATALOGUE_IDS, MAX_CATALOGUE_PAGE, STALE_CURSOR_CODE, STALE_SHARD_CODE,
   type CatalogueListApi, type CataloguePage, type CataloguePageQuery, type CatalogueShardItem, type CatalogueShardList, type CatalogueShardRef,
 } from './CatalogueListApi.js';
 import { machaHost } from '../runtime/host.js';
@@ -37,6 +37,9 @@ import { machaHost } from '../runtime/host.js';
  * enough to parse between frames.
  */
 export const WHOLE_LIST_PAGE = 200;
+
+/** How often a whole list starts again when its order changes as it is read. */
+const MAX_LIST_RESTARTS = 3;
 
 interface ItemEnvelope {
   items: CatalogueItem[];
@@ -129,7 +132,7 @@ function conversionFrom(body: unknown, response: Response): CatalogueConversion 
   };
 }
 
-/** The wire shard list, checked: every shard once, each with an id. */
+/** The wire shard list, checked: every shard once, each with an id, or `null` for one that holds nothing. */
 function shardListFrom(body: unknown): CatalogueShardList {
   const invalid = () => new MachaApiError('Macha catalogue returned an invalid shard list.', 502, 'invalid_response');
   const wire = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -137,7 +140,7 @@ function shardListFrom(body: unknown): CatalogueShardList {
   const shards = wire.shards.map((entry): CatalogueShardRef => {
     const { index, id } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= CATALOGUE_SHARD_COUNT
-      || typeof id !== 'string' || id.length === 0) throw invalid();
+      || (id !== null && (typeof id !== 'string' || id.length === 0))) throw invalid();
     return { index, id };
   });
   if (shards.length !== CATALOGUE_SHARD_COUNT || new Set(shards.map(({ index }) => index)).size !== CATALOGUE_SHARD_COUNT) throw invalid();
@@ -186,20 +189,33 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
   }
 
   /**
-   * Every item of a kind, a page at a time, in id order. All from this node:
-   * a page that fails fails the list, and the next node starts it again. A
-   * node that ignores `limit` answers everything at once, with no cursor.
+   * Every item of a kind, a page at a time, in the node's order: by title
+   * from server 0.98.0, by id before. All from this node: a page that fails
+   * fails the list, and the next node starts it again. A node that ignores
+   * `limit` answers everything at once, with no cursor.
    */
   private async wholeList(kind: CatalogueKind | undefined, signal: AbortSignal | undefined): Promise<CatalogueItem[]> {
-    const items: CatalogueItem[] = [];
+    for (let restarts = 0; ; restarts += 1) {
+      try {
+        return await this.readWholeList(kind, signal);
+      } catch (error) {
+        const stale = error instanceof MachaApiError && error.code === STALE_CURSOR_CODE;
+        if (!stale || restarts >= MAX_LIST_RESTARTS) throw error;
+      }
+    }
+  }
+
+  private async readWholeList(kind: CatalogueKind | undefined, signal: AbortSignal | undefined): Promise<CatalogueItem[]> {
+    // By id: an item given a new title can come again on a later page.
+    const items = new Map<string, CatalogueItem>();
     const followed = new Set<string>();
     let cursor: string | undefined;
     for (;;) {
       const params = queryString([['type', kind], ['limit', String(WHOLE_LIST_PAGE)], ['cursor', cursor]]);
       const response = await this.getJson<ItemEnvelope & { next_cursor?: unknown }>(`/api/v1/catalogue/items?${params}`, signal);
-      for (const item of this.items(response)) items.push(this.withAbsoluteArtworkUrls(item));
+      for (const item of this.items(response)) items.set(item.id, this.withAbsoluteArtworkUrls(item));
       const next = response.next_cursor;
-      if (typeof next !== 'string' || !next) return items;
+      if (typeof next !== 'string' || !next) return [...items.values()];
       if (followed.has(next)) throw new MachaApiError('Macha catalogue returned the same list cursor twice.', 502, 'invalid_response');
       followed.add(next);
       cursor = next;
@@ -209,7 +225,8 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
 
   async page(query: CataloguePageQuery, signal?: AbortSignal): Promise<CataloguePage> {
     const params = queryString([
-      ['type', query.kind], ['sort', query.sort], ['title_prefix', query.titlePrefix], ['title_from', query.titleFrom],
+      ['type', query.kind], ['parent', query.parent], ['author', query.author], ['series', query.series],
+      ['sort', query.sort], ['title_prefix', query.titlePrefix], ['title_from', query.titleFrom],
       ['limit', String(Math.min(query.limit, MAX_CATALOGUE_PAGE))], ['cursor', query.cursor],
       ['offset', query.offset === undefined ? undefined : String(query.offset)],
     ]);
@@ -224,9 +241,9 @@ export class MachaCatalogueApi implements CatalogueApi, CatalogueListApi {
     const items: CatalogueItem[] = [];
     for (let start = 0; start < ids.length; start += MAX_CATALOGUE_IDS) {
       const batch = ids.slice(start, start + MAX_CATALOGUE_IDS);
-      // The limit is for a node that ignores `ids`: it answers this many
-      // items, not the whole catalogue, before it is found out below.
-      const params = queryString([['ids', batch.join(',')], ['limit', String(batch.length)]]);
+      // Nothing beside the ids, which the server refuses. A node older than
+      // 0.98.0 ignores them, answers its whole catalogue, and is found out below.
+      const params = queryString(batch.map((id) => ['ids', id] as const));
       const answered = this.items(await this.getJson<ItemEnvelope>(`/api/v1/catalogue/items?${params}`, signal));
       const asked = new Set(batch);
       if (answered.some(({ id }) => !asked.has(id))) throw listsUnsupported();
