@@ -119,6 +119,27 @@ describe('awaitConversion', () => {
     await expect(done).rejects.toThrow('gone');
   });
 
+  it('asks nothing where the caller has already left', async () => {
+    const conversion = vi.fn();
+    await expect(awaitConversion({ conversion }, state('converting'), { signal: AbortSignal.abort(new Error('gone')) })).rejects.toThrow('gone');
+    expect(conversion).not.toHaveBeenCalled();
+  });
+
+  it('starts from a reference alone, and holds the wait to between 0.5 and 30 s', async () => {
+    vi.useFakeTimers();
+    const answers = [state('converting', { retryAfterMs: 1 }), state('converting', { retryAfterMs: 900_000 }), state('ready')];
+    const conversion = vi.fn(async () => answers.shift()!);
+    const done = awaitConversion({ conversion }, { mediaId: 'macha:book', format: 'epub' });
+    await vi.advanceTimersByTimeAsync(499);
+    expect(conversion).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(conversion).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(conversion).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(done).resolves.toMatchObject({ status: 'ready' });
+  });
+
   it('knows the one format, EPUB', () => {
     expect(isConversionFormat('epub')).toBe(true);
     expect(isConversionFormat('azw3')).toBe(false);

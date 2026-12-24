@@ -8,6 +8,15 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## The HLS walk has a limit on every body, and the coverage gaps (2026-12-24)
+
+Testing the files lowest in coverage found two faults in `hlsWalk.ts`, which both TV clients use. No device has the mend.
+
+- **A body that stopped arriving held the walk for ever.** The limit and the caller's signal were both dropped at the headers, so a playlist or a fragment that stalled kept a preflight or a readiness probe waiting, and the caller could not leave. The body now has the walk's own limit again from the headers (8 s, or the node's hold plus 2 s): its own time, because a node may spend the first on its hold. A stalled answer is `false` from the preflight and `unavailable` from readiness, whose detail now says which address ran out of time.
+- **A fragment that broke off left an unhandled rejection**, from cancelling a reader whose stream had failed.
+
+The bounding is `fetchWithTimeout`'s, split out as `boundedFetch`: the walk must not have a host's own error reworded, nor report the cluster unreachable. Four tests of the stalls and one of the rejection were each seen red first. The other tests describe what the code already did, so were not seen red: the standard's own examples for `resolveUrl`, `Retry-After` as a date, every acquisition change sent once to one node, `statusOf` failing over and not blaming a node for a 403, the conversion wait's bounds, `isSignedIn` and `hasRole`. Gate: 1889 tests in 98 files, type check, no-DOM check and build. Fakes only.
+
 ## A refused file or artwork has a limit on its body (2026-12-24)
 
 A file's body has no limit, and that covered a refusal's body too, so an error that stopped arriving held the call until the caller left. An answer that is not `ok` now has 8 s for its body in `fetchWithTimeout`, since it is a message and never the file. Two new tests, both seen red first. Gate: 1826 tests in 97 files, type check, no-DOM check and build. Fakes only; no device has it.

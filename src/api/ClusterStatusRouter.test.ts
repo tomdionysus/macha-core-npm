@@ -78,4 +78,25 @@ describe('ClusterStatusRouter', () => {
     await expect(api.statusOf('node-b')).rejects.toMatchObject({ status: 404 });
     await expect(api.statusOf('node-c')).rejects.toBeInstanceOf(MachaClusterStatusApiError);
   });
+
+  it('asks a node\'s other address where the first fails, and holds the failure against that address', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.startsWith('http://a')
+      ? json({ message: 'starting' }, 503)
+      : json({ node_id: 'node-a', cluster: {}, nodes: [], generated_at_unix_ms: 1 }))));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a', 'http://b']));
+    registry.claimNodeId('http://a', 'node-a');
+    registry.claimNodeId('http://b', 'node-a');
+
+    await expect(new ClusterStatusRouter(registry).statusOf('node-a')).resolves.toMatchObject({ node_id: 'node-a' });
+    expect(registry.candidates().map(({ endpoint, ready }) => [endpoint.id, ready])).toEqual([['http://b', true], ['http://a', false]]);
+  });
+
+  it('rethrows a refusal of the viewer and does not blame the node for it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ message: 'no role' }, 403)));
+    const registry = new EndpointRegistry(bootstrapEndpoints(['http://a']));
+    registry.claimNodeId('http://a', 'node-a');
+
+    await expect(new ClusterStatusRouter(registry).statusOf('node-a')).rejects.toMatchObject({ status: 403 });
+    expect(registry.candidates()[0]?.ready).toBe(true);
+  });
 });

@@ -42,11 +42,35 @@ function isAbortError(error: unknown): boolean {
  * arriving, or the caller leave, long after `fetch` has resolved. `timeoutMs`
  * covers both unless `bodyTimeoutMs` gives the body its own time from the
  * headers; `null` gives a file of any size no limit, so only the caller ends
- * it, while a refusal in its place still has `DEFAULT_REQUEST_TIMEOUT_MS`. Both ends are kept here, not left to `fetcher` or `read`, since
- * not every platform ends them when the signal says so. An error `read` throws
- * is the caller's own and passes as it is.
+ * it, while a refusal in its place still has `DEFAULT_REQUEST_TIMEOUT_MS`. An
+ * error `read` throws is the caller's own and passes as it is.
  */
-export async function fetchWithTimeout<T>(
+export function fetchWithTimeout<T>(
+  fetcher: (url: string, init?: RequestInit) => Promise<Response>,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  read: (response: Response) => T | Promise<T>,
+  bodyTimeoutMs?: number | null,
+): Promise<T> {
+  const answer = async (target: string, bounded?: RequestInit) => {
+    try {
+      return await fetcher(target, bounded);
+    } catch (error) {
+      if (isAbortError(error) || requestNotSent(error)) throw error;
+      throw serverUnreachable(error);
+    }
+  };
+  return boundedFetch(answer, url, init, timeoutMs, read, bodyTimeoutMs);
+}
+
+/**
+ * The limits of `fetchWithTimeout` alone: what `fetcher` throws passes as it
+ * is, and says nothing about the cluster. Both ends are kept here, not left to
+ * `fetcher` or `read`, since not every platform ends them when the signal says
+ * so.
+ */
+export async function boundedFetch<T>(
   fetcher: (url: string, init?: RequestInit) => Promise<Response>,
   url: string,
   init: RequestInit,
@@ -71,16 +95,8 @@ export async function fetchWithTimeout<T>(
     controller.abort();
   }, ms);
   let timer: ReturnType<typeof setTimeout> | undefined = endAfter(timeoutMs, 'Request to');
-  const answer = async () => {
-    try {
-      return await fetcher(url, { ...init, signal: controller.signal });
-    } catch (error) {
-      if (isAbortError(error) || requestNotSent(error)) throw error;
-      throw serverUnreachable(error);
-    }
-  };
   try {
-    const response = await Promise.race([ended, answer()]);
+    const response = await Promise.race([ended, fetcher(url, { ...init, signal: controller.signal })]);
     if (bodyTimeoutMs !== undefined) {
       clearTimeout(timer);
       // A refusal's body is a message, never the file.

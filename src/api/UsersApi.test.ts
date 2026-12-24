@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { USER_ROLES, type UserRole } from './UsersApi.js';
+import { ANONYMOUS_USERNAME, hasRole, isSignedIn, USER_ROLES, type UserRole } from './UsersApi.js';
 
 describe('USER_ROLES', () => {
   it('lists every role, in the order a picker should show them', () => {
@@ -28,5 +28,24 @@ describe('USER_ROLES', () => {
     // this; see LIVENESS_PATH.
     const role: UserRole = 'view_status';
     expect(USER_ROLES).toContain(role);
+  });
+});
+
+describe('isSignedIn', () => {
+  it('is a person only where the server names one who is not anonymous', () => {
+    expect(isSignedIn({ username: 'ana' })).toBe(true);
+    for (const username of [ANONYMOUS_USERNAME, ` ${ANONYMOUS_USERNAME} `, '', '  ', undefined]) {
+      expect(isSignedIn({ username })).toBe(false);
+    }
+    expect(isSignedIn(undefined)).toBe(false);
+  });
+});
+
+describe('hasRole', () => {
+  it('is membership and implies nothing', () => {
+    expect(hasRole(['manager'], 'manager')).toBe(true);
+    expect(hasRole(['manager'], 'media_viewer')).toBe(false);
+    expect(hasRole([], 'manager')).toBe(false);
+    expect(hasRole(undefined, 'manager')).toBe(false);
   });
 });

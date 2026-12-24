@@ -1,3 +1,4 @@
+import { boundedFetch } from '../api/httpCompat.js';
 import type { PlaybackSource } from '../types.js';
 import { SEGMENT_NOT_READY_STATUS, SERVER_SEGMENT_HOLD_MS } from './streamProtocol.js';
 
@@ -294,31 +295,35 @@ function requestHeaders(source: PlaybackSource, range: string | undefined): Reco
   return headers;
 }
 
-async function walkFetch(
+/**
+ * One request of a walk, with its body read by `read`. The body has the same
+ * time again from the headers: a node may spend the first on its hold, and a
+ * body that stops arriving must not hold the walk for ever.
+ */
+function walkFetch<T>(
   url: string,
   source: PlaybackSource,
   range: string | undefined,
   options: HlsWalkOptions,
-): Promise<Response> {
-  const controller = new AbortController();
-  const consumerSignal = options.signal;
-  const onConsumerAbort = () => controller.abort();
-  consumerSignal?.addEventListener('abort', onConsumerAbort, { once: true });
-  if (consumerSignal?.aborted) onConsumerAbort();
-  const timer = setTimeout(
-    () => controller.abort(),
-    options.timeoutMs ?? sourceHoldMs(source) + HLS_WALK_HOLD_MARGIN_MS,
+  read: (response: Response) => T | Promise<T>,
+): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? sourceHoldMs(source) + HLS_WALK_HOLD_MARGIN_MS;
+  return boundedFetch(
+    options.fetch,
+    url,
+    { method: 'GET', headers: requestHeaders(source, range), signal: options.signal },
+    timeoutMs,
+    read,
+    timeoutMs,
   );
-  try {
-    return await options.fetch(url, {
-      method: 'GET',
-      headers: requestHeaders(source, range),
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-    consumerSignal?.removeEventListener('abort', onConsumerAbort);
-  }
+}
+
+/** A playlist's text; throws `HlsManifestUnavailableError` where it answers with a status instead. */
+function walkPlaylist(url: string, source: PlaybackSource, options: HlsWalkOptions): Promise<string> {
+  return walkFetch(url, source, undefined, options, (response) => {
+    if (!response.ok) throw new HlsManifestUnavailableError(url, response.status);
+    return response.text();
+  });
 }
 
 /**
@@ -368,7 +373,8 @@ async function receivedBytes(response: Response): Promise<ByteEvidence> {
     } catch {
       return 'unreadable';
     } finally {
-      try { reader.cancel(); } catch { /* the transfer is already finished */ }
+      // Rejects where the body broke off, which is already the answer above.
+      void (async () => reader.cancel())().catch(() => undefined);
     }
   }
   // `arrayBuffer` first, `blob` second. React Native's `blob()` depends on the
@@ -421,14 +427,6 @@ function causeDetail(error: unknown): string | undefined {
 }
 
 /**
- * Resolve the media targets of a source, descending at most one variant deep.
- *
- * The primitive both walks share. Exported because a host with a third
- * question should ask it over these targets rather than parse a manifest
- * again: a fourth copy of this descent was days from being written when this
- * module was created.
- */
-/**
  * A playlist answered with a status rather than a playlist.
  *
  * **This exists because the status was being thrown away, and a node paid for
@@ -459,21 +457,25 @@ export class HlsManifestUnavailableError extends Error {
   }
 }
 
+/**
+ * Resolve the media targets of a source, descending at most one variant deep.
+ *
+ * The primitive both walks share. Exported because a host with a third
+ * question should ask it over these targets rather than parse a manifest
+ * again: a fourth copy of this descent was days from being written when this
+ * module was created.
+ */
 export async function hlsWalkTargets(
   source: PlaybackSource,
   options: HlsWalkOptions,
 ): Promise<string[]> {
-  const manifest = await walkFetch(source.url, source, undefined, options);
-  if (!manifest.ok) throw new HlsManifestUnavailableError(source.url, manifest.status);
-  const text = await manifest.text();
+  const text = await walkPlaylist(source.url, source, options);
   const variant = firstVariantUri(text);
   if (!variant) {
     return mediaPlaylistTargets(text).map((uri) => resolveUrl(source.url, uri));
   }
   const variantUrl = resolveUrl(source.url, variant);
-  const media = await walkFetch(variantUrl, source, undefined, options);
-  if (!media.ok) throw new HlsManifestUnavailableError(variantUrl, media.status);
-  const mediaText = await media.text();
+  const mediaText = await walkPlaylist(variantUrl, source, options);
   const targets = mediaPlaylistTargets(mediaText).map((uri) => resolveUrl(variantUrl, uri));
   return [...new Set(targets)];
 }
@@ -516,20 +518,22 @@ export async function preflightHlsSource(
   if (targets.length === 0) return false;
   for (const target of targets) {
     try {
-      const response = await walkFetch(target, source, HLS_PREFLIGHT_RANGE, options);
-      // The hold, through the one constant that defines it. Spelling the
-      // number here is how a walk goes on recognising a status the protocol
-      // has moved off, and it fails in the expensive direction: an unmatched
-      // hold falls to `!response.ok` and condemns a node that is working.
-      if (response.status === SEGMENT_NOT_READY_STATUS) continue;
-      if (!response.ok) return false;
-      // `unreadable` is this module's own rule turned on itself: the node
-      // answered, the status says it is serving, and all that failed was this
-      // package's ability to read the body on this host. Condemning on it
-      // would destroy every standby on a platform whose body accessors this
-      // walk cannot use, silently, with no status and no log line, looking
-      // exactly like "seamless failover does not work on this device".
-      if (await receivedBytes(response) === 'empty') return false;
+      const serves = await walkFetch(target, source, HLS_PREFLIGHT_RANGE, options, async (response) => {
+        // The hold, through the one constant that defines it. Spelling the
+        // number here is how a walk goes on recognising a status the protocol
+        // has moved off, and it fails in the expensive direction: an unmatched
+        // hold falls to `!response.ok` and condemns a node that is working.
+        if (response.status === SEGMENT_NOT_READY_STATUS) return true;
+        if (!response.ok) return false;
+        // `unreadable` is this module's own rule turned on itself: the node
+        // answered, the status says it is serving, and all that failed was this
+        // package's ability to read the body on this host. Condemning on it
+        // would destroy every standby on a platform whose body accessors this
+        // walk cannot use, silently, with no status and no log line, looking
+        // exactly like "seamless failover does not work on this device".
+        return await receivedBytes(response) !== 'empty';
+      });
+      if (!serves) return false;
     } catch {
       return false;
     }
@@ -580,7 +584,7 @@ export async function probeHlsReadiness(
   for (const target of targets) {
     let response: Response;
     try {
-      response = await walkFetch(target, source, HLS_READINESS_RANGE, options);
+      response = await walkFetch(target, source, HLS_READINESS_RANGE, options, (answer) => answer);
     } catch (error) {
       return { state: 'unavailable', detail: causeDetail(error) };
     }
