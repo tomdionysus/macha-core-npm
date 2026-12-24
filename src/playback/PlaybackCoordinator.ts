@@ -3173,6 +3173,11 @@ export class PlaybackCoordinator {
   private degradeOnEndpointEvidence(error: Error): void {
     const session = this.snapshot.session ?? this.serverSession;
     if (!session || this.alternatePreparations.size > 0) return;
+    // A failover is already choosing a node for this outage, and the failed
+    // source goes on emitting while it does. Promoting a standby now would
+    // give one viewer two live replacements, and building one would create a
+    // session on a third node to be released unused.
+    if (this.failoverPromise) return;
     // A standby is already built and this node has failed again. There is
     // nothing left to wait for: continuing to sit on a validated rescue while
     // the primary works through its retry budget is what turns a sub-second
@@ -3219,9 +3224,10 @@ export class PlaybackCoordinator {
    * That costs a visible rebuffer of roughly a second, against a minute of
    * black screen for waiting out the primary's retry budget.
    *
-   * Deliberately does nothing while a failover is already running or a seek is
-   * in flight: both are already replacing this generation, and a promotion
-   * racing either would produce two live replacements for one viewer.
+   * Deliberately does nothing while a seek is in flight: it is already
+   * replacing this generation, and a promotion racing it would produce two
+   * live replacements for one viewer. The caller has already ruled out a
+   * failover for the same reason.
    */
   private promoteReadyAlternate(session: PlaybackSession, error: Error): void {
     // A seek counts whether it is in flight, debounced, or queued behind
@@ -3232,7 +3238,7 @@ export class PlaybackCoordinator {
     const seeking = this.activeMutation?.reason === 'seek'
       || this.debouncedSeekMutation !== undefined
       || this.pendingMutation?.reason === 'seek';
-    if (this.failoverPromise || seeking) return;
+    if (seeking) return;
     const alternate = [...this.alternateSessions.values()].find((candidate) => (
       candidate.mediaId === session.mediaId
       && candidate.mode === session.mode
@@ -3288,6 +3294,13 @@ export class PlaybackCoordinator {
       transportPreflight: session.mode !== 'direct' && Boolean(preflight),
     });
 
+    // Asked after every wait below: a standby for a source since replaced is
+    // one `releaseObsoleteAlternates` has already run past, so storing it
+    // would hold a node's slot until its window expired.
+    const superseded = (): boolean => this.disposed
+      || activationRevision !== this.sourceActivationRevision
+      || this.snapshot.session?.sessionId !== session.sessionId;
+
     let preparation!: Promise<void>;
     preparation = (async () => {
       let alternate: PlaybackSession | undefined;
@@ -3301,7 +3314,7 @@ export class PlaybackCoordinator {
           this.currentPreferences(session),
         );
         if (!alternate) return;
-        if (this.disposed || activationRevision !== this.sourceActivationRevision || this.snapshot.session?.sessionId !== session.sessionId) {
+        if (superseded()) {
           await this.options.resolver.stop(alternate.sessionId, this.closeOptions).catch(() => undefined);
           return;
         }
@@ -3331,6 +3344,10 @@ export class PlaybackCoordinator {
           || alternate.mode !== session.mode
           || (preflight ? !await preflight(alternate.source) : false)) {
           await this.options.resolver.stop(alternate.sessionId).catch(() => undefined);
+          return;
+        }
+        if (superseded()) {
+          await this.options.resolver.stop(alternate.sessionId, this.closeOptions).catch(() => undefined);
           return;
         }
         this.alternateSessions.set(alternate.sessionId, alternate);

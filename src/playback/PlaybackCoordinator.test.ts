@@ -1602,6 +1602,41 @@ describe('PlaybackCoordinator player failures', () => {
     await coordinator.close();
   });
 
+  it('closes a standby whose source was replaced while the standby was being preflighted', async () => {
+    // The seek's activation has already released every standby it knew of, so
+    // one stored afterwards keeps a node's slot for a generation nobody plays.
+    vi.useFakeTimers();
+    try {
+      const player = new FakePlayer();
+      const preflight = deferred<boolean>();
+      player.preflightSource = vi.fn(() => preflight.promise);
+      const initial = session({ mode: 'transcode', endpoint: { id: 'node-a', baseUrl: 'http://a' } });
+      const alternate = session({ sessionId: 'standby', mode: 'transcode', endpoint: { id: 'node-b', baseUrl: 'http://b' } });
+      const api = resolver(initial, async (update) => session({
+        mode: 'transcode', seekMs: update.seekMs ?? 0, endpoint: { id: 'node-a', baseUrl: 'http://a' },
+      })) as ReturnType<typeof resolver> & { prepareAlternate: ReturnType<typeof vi.fn> };
+      api.prepareAlternate = vi.fn(async () => alternate);
+      const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0 });
+      await coordinator.start();
+      player.degrade(new PlaybackSourceError('primary HLS network degraded', 'stream'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(player.preflightSource).toHaveBeenCalledTimes(1);
+
+      coordinator.seek(300_000);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(player.playCalls.at(-1)?.source.url).toBe('/generation-300000.m3u8');
+      expect(api.stop).not.toHaveBeenCalled();
+
+      preflight.resolve(true);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(api.stop.mock.calls.map(([id]) => id)).toEqual(['standby']);
+      await coordinator.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('asks a replacement node for the same segment container the generation was created with', async () => {
     // A device handed fragmented MP4 where it asked for MPEG-TS shows a black
     // picture and reports nothing, so the starvation is charged to a node
@@ -3395,6 +3430,37 @@ describe('a dead source goes on talking while its replacement is negotiated', ()
     negotiation.resolve(onNodeB());
     await vi.waitFor(() => expect(player.playCalls.at(-1)?.source.url).toBe('http://b/replacement.m3u8'));
     expect(coordinator.getSnapshot().fatalError).toBeUndefined();
+    await coordinator.close();
+  });
+
+  it('builds no standby for a degradation that arrives while a failover is in flight', async () => {
+    // The failover is already choosing a node. A standby asked for now is a
+    // session on a third one, released unused at the activation.
+    const player = new FakePlayer();
+    const api = resolver(onNodeA()) as ReturnType<typeof resolver> & {
+      failover: ReturnType<typeof vi.fn>;
+      prepareAlternate: ReturnType<typeof vi.fn>;
+    };
+    const negotiation = deferred<PlaybackSession>();
+    api.failover = vi.fn(() => negotiation.promise);
+    api.prepareAlternate = vi.fn(async () => undefined);
+    const coordinator = new PlaybackCoordinator({ media: media(), player, resolver: api, capabilities: async () => capabilities(), initialPositionMs: 0 });
+    await coordinator.start();
+
+    player.fail(new PlaybackSourceError('node A stream failed', 'stream'));
+    await vi.waitFor(() => expect(api.failover).toHaveBeenCalledTimes(1));
+    player.degrade(new PlaybackSourceError('node A still failing', 'stream'));
+    await flush();
+    await flush();
+    expect(api.prepareAlternate).not.toHaveBeenCalled();
+
+    // Only while it runs: the replacement's own trouble is news again.
+    negotiation.resolve(onNodeB());
+    await vi.waitFor(() => expect(player.playCalls.at(-1)?.source.url).toBe('http://b/replacement.m3u8'));
+    await vi.waitFor(() => expect(coordinator.getSnapshot().preparingSource).toBe(false));
+    await flush();
+    player.degrade(new PlaybackSourceError('node B degraded', 'stream'));
+    await vi.waitFor(() => expect(api.prepareAlternate).toHaveBeenCalledTimes(1));
     await coordinator.close();
   });
 

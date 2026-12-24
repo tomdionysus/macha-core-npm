@@ -8,6 +8,16 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Standbys during a failover, and after their preflight (2026-12-24)
+
+Two register entries in `PlaybackCoordinator`, both real.
+
+- A degradation that arrived while a failover was in flight prepared another standby, on a third node. `degradeOnEndpointEvidence` now returns before it promotes or prepares anything while `failoverPromise` is set.
+- A standby whose source was replaced during its preflight was still kept. `prepareAlternate` now asks again after the preflight whether it is superseded, and stops the standby if so.
+- Two more entries needed nothing: `FakePlayer.setVolume` records its level (`volumeCalls`), and `snapshot.instruction` follows a viewer's mode change (`update()` calls `reportViewerChoice`).
+
+2 new tests, both seen red first for the expected reason. Gate: 1787 tests in 95 files, type check, no-DOM check and build. Fakes only.
+
 ## A quality cap picked during Direct Play or a remux (2026-12-24)
 
 The web and Tizen TV pickers, on a node that lists only heights, send `{ maxHeight: 720 }` with no mode. Core sent it as it was, and by `playback.cpp:531-594` the node refuses it while a copy plays. Read, not run against a node.
