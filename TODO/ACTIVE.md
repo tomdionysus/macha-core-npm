@@ -8,14 +8,17 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
-**The replacement of a reaped source is asked for ahead of the viewer** (2026-12-24, on `develop`; see `COMPLETED.md`). Fakes only. Left: watch one live in the web client, when its session starts and a node reaps a session mid-play; and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
+**The lead for a reaped source's replacement does nothing in a real client yet** (`38c1235`; found 2026-12-24). It comes from `startCostEstimate`, and nothing outside the tests calls `EndpointRegistry.recordGenerationStart`, so there is never an estimate and the lead is always 0. The fakes supplied one. Moves are the same unless the host passes `leadMs`. The pause rule in the same commit does work, a host's own lead included. A replacement is as it was before: made at the viewer's position, no worse.
 
 **In progress: the three gaps in the `Platform`/`Player` contract.** Tom ruled on 2026-12-22 (the phone's `TODO/ACTIVE.md`) that the phone adopts `PlaybackCoordinator`, and that these go to core first. Checked against the code on 2026-12-24: the phone uses neither `Player` nor `PlaybackRuntime` yet; Android TV implements both as they stand (`ExpoVideoAdapter` swaps its native player inside one `Player`, and its platform tells the screen). So what core must change is to be agreed with the phone before any test is written.
 
-Next, in order, none of it waiting on anyone:
-1. The gaps above.
-2. The 5.2 s stall at `source-activate`, the same way.
-3. The rest of *Core to build or settle*, dropping what the code already does.
+The phone was asked on 2026-12-24 and has not answered; no tests until it does. The proposal: (1) `PlaybackRuntime` asks the platform for a player per request, given the media, and detaches the old one, or else the phone writes one routing `Player`; (2) a player may say it needs no surface, since `play()` otherwise waits for a host without limit and music with no player screen would never start; (3) nothing for lock-screen commands, as the runtime has `setPaused`, `seek`, `seekBy` and `stop`, and next and previous belong to the host's queue.
+
+Next, in order:
+1. **Give core a start-cost estimate it measures itself**, so the replacement's lead works. The readiness probe stays out (Tom ruled it out). Look first at start progress (`production.producedMs`, server 0.69.0) and at what core already sees of a session starting. Test it through the real resolver and registry, not a fake's estimate. Then watch one live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
+2. The gaps above, once the phone answers.
+3. Rebuild `dist` once the phone says its APK build is finished (asked), and tell Tizen TV.
+4. The rest of *Core to build or settle*, dropping what the code already does. Next to check: `look_ahead_ms`, throughput, probing a standby.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -37,6 +40,7 @@ Later, core: a view hint when a season, album or grid page opens. Macha asked fo
 vitest 5 needs Node 22.12 or later to work on core; `engines` stays at 20, for those who use the package.
 
 Decisions, with reasons:
+- A node that answered with any status is never `transport`. The kind is corrected in core, not guarded in each client, since the web and the phone both read it.
 - A replacement's lead never passes the buffer left less `REPLACEMENT_JOIN_MARGIN_MS` (2 s, a guess): a dead source fetches nothing, so a later start would never be reached. A lead cut short this way still gives the node most of its start time.
 - No lead for a paused viewer, whoever asks, a host's own `leadMs` included: the old picture never plays up to the new start, so it is a skip forward. One who pauses while it is being made is asked for again at their own position.
 - `WHOLE_LIST_PAGE` stays 200, from the A85's timings: 100 makes the longest task little shorter and tracks half as slow again; 500 makes tracks about 1 to 1.5 s quicker and the task about 10 ms longer, and Tom's ruling puts the thread first.
@@ -198,14 +202,11 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 
 - **Reading positions are local only**, until the server's per-user media state (`/api/v1/users/me/media/{id}`) lands. A stored `itemId` may name a book whose id changed on a rescan; `mediaId` stays good.
 - **A change made mid-play other than a mode switch** (audio track, height, container, or core's own change) is asked for at the position when the request leaves, while the viewer plays on. The mode switch that was measured (11.5 s) no longer has the fault: core pauses at the press until the new source presents (`3d81053`). Read in `drainMutations`, not measured for the others. Whether they should pause too is Tom's: his ruling of 2026-10-07 was about modes. *(archive)*
-- **The 5.2 s stall at `source-activate`**: activation hands the player a new source and empties a buffer that still held about a minute. *(archive)*
 - **Whether to remember that a node substituted a transcode for a remux.** Core reports it (`modeHonoured`, since 0.18.0) and asks for the remux again at each recovery. Remembering would pin one node's view of one title, so it is not built without deciding that. *(archive)*
-- **A 5 s preflight budget discards healthy standbys**: the web owns the budget, core the window. *(archive)*
 - **`look_ahead_ms` can describe a gate the running generation will not honour.** One narrow fix is core's; the rest is the server's. *(archive)*
-- **Where core's start-cost estimate comes from.** Asked of the server 2026-09-23. If the answer is nothing, remove the evidence store and `startCostEstimate`; start progress (0.69.0) may have answered it. *(archive)*
 - **Throughput:** the axis may rarely rank, because two samples are needed and the health cycle produces none; forgetting `recordTransferByUrl` is invisible, and core could say so in the abstention reason. *(archive)*
 - **Probe a standby before promoting it**: `engine_running` and `segments_ready` are absent when the engine was reclaimed. *(archive)* Server 0.97.0 restarts a reclaimed pipeline on a fragment request instead of answering 404, so a promotion onto one costs a cold start rather than a failure; 0.97.x is now live, so whether the probe still earns its request can be rechecked.
-- **The `Platform`/`Player` contract** has three gaps, with RN consumers waiting. *(archive)*
+- **The `Platform`/`Player` contract**: see *Resume here*.
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **Artwork**: two residues and a documented gap. *(archive)*
 - **Music library state moves into core**: favourites, play counts and recently played, from the phone. Approved, not started. *(archive)*

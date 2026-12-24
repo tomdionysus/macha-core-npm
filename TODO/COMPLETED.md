@@ -8,6 +8,11 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Two archived faults found already mended (checked 2026-12-24, nothing changed)
+
+- **The 5.2 s stall at `source-activate`.** Core defers the swap (Tom, 2026-09-17) and the web prepares the replacement on a second element. The web watched a reaped session cut over with 1,257 samples at 100 ms and no stall (its `TODO/COMPLETED.md`). A player that cannot hold two sources still empties its buffer.
+- **The 5 s preflight budget.** The web raised it to 25 s, derived from the node's startup and segment holds.
+
 ## A refused write is not a lost connection (2026-12-24, on `develop`, not released)
 
 `endpointFailure` filed every status it had no name for (400, 401, 403, 409, 422) as `transport`, and `unreachableEndpointFailure` reads that as "nothing answered". A write is terminal on one node, so its refusal comes out wrapped, and a refused one read as a lost connection. `EndpointFailureKind` now has `refused` for them. The phone had guarded against it in `isUnreachable` and reported it; the web's `viewerErrorText` has no guard, so by reading it shows "server unreachable" there when the server gave no sentence of its own. Both are mended by core alone.
@@ -27,6 +32,8 @@ Found on the way, in moves too: a paused viewer was given a lead, and since the 
 The web's hold was read (`leadJoinStep` in its `WebPlatform.ts`): it cuts to the new start if the old picture stalls, which `writing-a-player.md` now asks of every such host.
 
 Eleven tests: five red before the code, and four guards on what must not change shown red by breaking each rule in a copy; the other two (no hold, no estimate) rest on the rule moves already have. Gate: 1708 tests in 92 files, typecheck, `lint:platform`; build and `dist:check` in a copy, as the phone was building through the link. Fakes only; no lead has been watched live on this path.
+
+**Correction, same day: the lead is never given in a real client.** It needs `startCostEstimate`, which nothing but the tests feeds. The fakes supplied an estimate, so the tests could not show it. The pause rule stands. See `ACTIVE.md`.
 
 ## The fake catalogue answers any kind (2026-12-24, on `develop`, not released)
 
