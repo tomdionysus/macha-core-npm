@@ -1,5 +1,5 @@
 import { DEFAULT_REQUEST_TIMEOUT_MS, fetchWithTimeout, mergeRequestHeaders, normalizeBaseUrl, queryString } from '../api/httpCompat.js';
-import { MachaRequestTimeoutError } from '../api/serverConnection.js';
+import { MachaRequestTimeoutError, requestNotSent } from '../api/serverConnection.js';
 import { abortError } from '../errors.js';
 import { segmentContainer } from './choosePlaybackInstruction.js';
 import type { PlaybackProduction } from './streamProtocol.js';
@@ -254,6 +254,16 @@ function startProgress(kind: PlaybackStartProgress['kind'], start: WireStart): P
     ...(start.output_media_ms !== undefined ? { outputMediaMs: start.output_media_ms } : {}),
     ...(start.first_fragment_ms !== undefined ? { firstFragmentMs: start.first_fragment_ms } : {}),
   };
+}
+
+/**
+ * Whether a request that was sent ended with no answer from the node: the
+ * connection or the body broke off, or a proxy answered (Macha itself sends no
+ * 502 or 504).
+ */
+function endedWithoutAnswer(error: unknown): boolean {
+  if (error instanceof MachaPlaybackError) return error.status === 502 || error.status === 504;
+  return !requestNotSent(error);
 }
 
 /** A failed start as the error a blocking request would have thrown. */
@@ -765,10 +775,13 @@ export class MachaPlaybackResolver implements PlaybackResolver {
    * `startup_no_progress_ms` and the transport allowance. Each long-poll asks
    * the node to hold at most `START_LONG_POLL_MS`: macnessa's https front is
    * configured far longer, but hops nobody can see (a carrier's NAT) may not
-   * be, and a long-poll they cut must not read as a failed start; one that
-   * times out here is only asked again. Given up, or aborted, the pending
-   * start is abandoned so its slot is freed: a create by deleting the session,
-   * a change by `DELETE .../pending`, which leaves the old generation playing.
+   * be, and a long-poll they cut must not read as a failed start. One that
+   * times out here is only asked again; one cut off (a dropped connection, a
+   * proxy's 502 or 504) is asked again once, and a second in a row ends the
+   * start, so a node that has gone is left at once. Given up, aborted or
+   * ended by an error, the pending start is abandoned so its slot is freed: a
+   * create by deleting the session, a change by `DELETE .../pending`, which
+   * leaves the old generation playing.
    */
   private async followStart(
     sessionId: string,
@@ -782,6 +795,7 @@ export class MachaPlaybackResolver implements PlaybackResolver {
     const abandon = () => this.request<void>(kind === 'start' ? path : `${path}/pending`, { method: 'DELETE' }, DEFAULT_REQUEST_TIMEOUT_MS).catch(() => undefined);
     let current = first;
     let lastChangeAt = machaHost().now();
+    let cutOff = false;
     for (;;) {
       options.onStartProgress?.(startProgress(kind, current));
       if (current.stage === 'failed') throw startFailure(current);
@@ -805,10 +819,19 @@ export class MachaPlaybackResolver implements PlaybackResolver {
           await abandon();
           throw error;
         }
-        // Our own limit on the long-poll: no answer, asked again. Anything
-        // else is the node's answer and the caller's to classify.
-        if (!(error instanceof MachaRequestTimeoutError)) throw error;
+        // Our own limit on the long-poll: no answer, asked again.
+        if (error instanceof MachaRequestTimeoutError) continue;
+        if (!cutOff && endedWithoutAnswer(error)) {
+          cutOff = true;
+          this.log.warn('start-poll-cut-off', { sessionId, kind, error });
+          continue;
+        }
+        // The caller's to classify. The node may still be preparing the start,
+        // so it is told, and not waited for: the caller has another node to ask.
+        if (!(error instanceof MachaPlaybackError && error.status === 404)) void abandon();
+        throw error;
       }
+      cutOff = false;
       if (!answer) continue;
       const next = kind === 'start' ? answer.start : answer.pending?.start;
       // A change with nothing pending has become the session; a create is
@@ -922,6 +945,20 @@ export class MachaPlaybackResolver implements PlaybackResolver {
   }
 
   /**
+   * The session as the node describes it now, or undefined when the node no
+   * longer holds it. Bounded like `sessionAlive`, and for the same reason.
+   */
+  async read(sessionId: string): Promise<PlaybackSession | undefined> {
+    try {
+      const wire = await this.request<WireSession>(`/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`, {}, SESSION_LIVENESS_TIMEOUT_MS);
+      return this.mapSession(wire);
+    } catch (error) {
+      if (error instanceof MachaPlaybackError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
+  /**
    * Whether this node still holds the session: the one question that tells a
    * `404` on a fragment apart from a `404` on the plan.
    *
@@ -942,20 +979,6 @@ export class MachaPlaybackResolver implements PlaybackResolver {
    * gone". Acting on the difference is what stops a node being condemned for
    * answering honestly.
    */
-  /**
-   * The session as the node describes it now, or undefined when the node no
-   * longer holds it. Bounded like `sessionAlive`, and for the same reason.
-   */
-  async read(sessionId: string): Promise<PlaybackSession | undefined> {
-    try {
-      const wire = await this.request<WireSession>(`/api/v1/playback/sessions/${encodeURIComponent(sessionId)}`, {}, SESSION_LIVENESS_TIMEOUT_MS);
-      return this.mapSession(wire);
-    } catch (error) {
-      if (error instanceof MachaPlaybackError && error.status === 404) return undefined;
-      throw error;
-    }
-  }
-
   async sessionAlive(sessionId: string, signal?: AbortSignal): Promise<boolean> {
     // Bounded, because nothing below this was. The request went through the
     // host's plain fetch with no signal, so a node that had dropped off the

@@ -923,6 +923,55 @@ describe('a start that reports progress (server 0.69.0, start=async)', () => {
     expect(deleted?.[0]).toMatch(/\/sessions\/session-1\/pending$/);
   });
 
+  /** A node that accepts a start (or change), then answers each long-poll in turn; the last repeats. */
+  const pollsAnswer = (accepted: unknown, polls: Array<() => Response>) => {
+    let asked = 0;
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' || init?.method === 'PATCH') return jsonResponse(accepted, 202);
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+      asked += 1;
+      return polls[Math.min(asked, polls.length) - 1]!();
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return {
+      asked: () => asked,
+      deleted: () => (fetchMock.mock.calls as Array<[string, RequestInit?]>).filter(([, init]) => init?.method === 'DELETE').map(([url]) => url),
+    };
+  };
+  const dropped = (): Response => { throw new TypeError('Failed to fetch'); };
+  const gateway = () => new Response('<html>Gateway Time-out</html>', { status: 504 });
+
+  it.each([['a dropped connection', dropped], ['a proxy that gave up on it', gateway]])('asks a long-poll cut by %s again', async (_name, cut) => {
+    const node = pollsAnswer(pending(1), [cut, () => jsonResponse(pending(2)), cut, () => jsonResponse(ready())]);
+    const session = await new MachaPlaybackResolver('http://node.test').resolve(media, capabilities, 0, { mode: 'transcode' }, { asyncStart: { noProgressMs: 15_000 } });
+    expect(session.sessionId).toBe('session-1');
+    expect(node.asked()).toBe(4);
+    expect(node.deleted()).toEqual([]);
+  });
+
+  it('gives a start up when two long-polls in a row get no answer, and drops it on the node', async () => {
+    const node = pollsAnswer(pending(1), [dropped]);
+    await expect(new MachaPlaybackResolver('http://node.test').resolve(media, capabilities, 0, { mode: 'transcode' }, { asyncStart: { noProgressMs: 15_000 } }))
+      .rejects.toMatchObject({ name: 'MachaConnectionError' });
+    expect(node.asked()).toBe(2);
+    expect(node.deleted()).toEqual(['http://node.test/api/v1/playback/sessions/session-1']);
+  });
+
+  it('drops a pending change the node answers with an error, and only the change', async () => {
+    const node = pollsAnswer({ ...sessionResponse(), pending: { start: start('encoding', 1) } }, [() => jsonResponse({ error: { code: 'internal', message: 'no' } }, 500)]);
+    await expect(new MachaPlaybackResolver('http://node.test').update('session-1', { preferences: { mode: 'transcode' } }, undefined, { asyncStart: { noProgressMs: 15_000 } }))
+      .rejects.toMatchObject({ status: 500 });
+    expect(node.asked()).toBe(1);
+    expect(node.deleted()).toEqual(['http://node.test/api/v1/playback/sessions/session-1/pending']);
+  });
+
+  it('sends no close for a start the node no longer has', async () => {
+    const node = pollsAnswer(pending(1), [() => jsonResponse({ error: { code: 'not_found', message: 'gone' } }, 404)]);
+    await expect(new MachaPlaybackResolver('http://node.test').resolve(media, capabilities, 0, { mode: 'transcode' }, { asyncStart: { noProgressMs: 15_000 } }))
+      .rejects.toMatchObject({ status: 404 });
+    expect(node.deleted()).toEqual([]);
+  });
+
   it('closes a pending start by its signed URL on a page exit', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });

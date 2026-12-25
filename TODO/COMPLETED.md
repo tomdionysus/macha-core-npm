@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A start survives a long-poll that is cut off (2026-12-25)
+
+`MachaPlaybackResolver.followStart` said a long-poll cut by a hop nobody can see must not read as a failed start, and then failed the start on a dropped connection or a proxy's 504. It asks again once now; two in a row end the start, so a node that has gone is still left at once. A start or change ended by an error is also dropped on the node, which it was only on an abort or when progress stopped, and the failover does not wait for that request. A 404 sends none. Four tests seen red first, and one guard that was already green (the 404). Read and left: a create accepted after its deadline is closed once with no retry, as the node drops an unused session after 120 s itself; core holds an unplayed standby for 8 to 30 s, inside that. Gate: 1921 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## An unused generation's close is retried (2026-12-25)
 
 `ClusterPlaybackResolver` gave one close, and no more, to a generation admitted after the deadline and to a standby or move that came back in another mode. If that one was lost, the node held the session, and on a one-slot node its only transcode, until the node dropped it as never used (`session_unused_idle_ms`, 120 s by default; the 30 minutes of `session_idle_ms` is for a session that has served something). All three now go through the ladder a failed session's close has: five attempts, then again when that node next answers. A lost close of an unused generation is no longer counted against the node. Three new tests, each seen red first. Two doc comments that sat over the wrong methods are back over `prepareOn` and `sessionAlive`. Read and left: a prepared alternate that `failover` turns down is closed by the coordinator's expiry timer. Gate: 1916 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
