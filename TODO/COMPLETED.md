@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A download holds when the device will not save its record (2026-12-25)
+
+A store write that threw inside `DownloadQueue.run` was an unhandled rejection and left the download shown as under way. The queue now holds with the new `held: 'storage'`, clears up the partial file, and goes on at `resume()`, or when something is queued or retried. **Decision:** no retry of its own, because a full device does not clear by waiting and each attempt may fetch the whole film. A record left at `downloading` with no download under way is taken up again. `enqueue`, `resume` and `retry` still throw to the caller when their own write is refused. Also, `stop` no longer throws on a session id whose node part cannot be decoded. Four tests, each red first; suite 1927 in 98 files, build exit 0. Fakes only.
+
 ## A download asks again when the cluster had no room (2026-12-25)
 
 Found by checking core against law 2's new gate. `DownloadQueue` held on a 429 until the host called `resume`, and none of the host's cues for that (a session, a node back, the app active) happens when a slot frees, so with the app left open a download waited for ever behind viewers. A `busy` hold now asks again every minute; `unreachable` and `signed-out` still wait for their cue. The timer is handed in: `after(ms, run)`, a new required dependency. Two tests, each seen red first. The rest passed when read: `TimeSlices` and `CatalogueShardCache`, artwork (every request goes out at once), facts (read when a host asks), logging and saved state (nothing is put off). Gate: 1923 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.

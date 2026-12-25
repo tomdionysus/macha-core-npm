@@ -163,6 +163,45 @@ describe('DownloadQueue', () => {
     expect(f.timers).toHaveLength(1);
   });
 
+  it.each([
+    ['as it starts', 1],
+    ['when it is complete', 2],
+  ])('holds when the device will not save the record %s, and goes on at resume', async (_when, refusedAt) => {
+    const f = fixture();
+    const patch = f.store.patch.bind(f.store);
+    let patches = 0;
+    let full = true;
+    vi.spyOn(f.store, 'patch').mockImplementation((...change) => {
+      patches += 1;
+      if (full && patches >= refusedAt) throw new Error('QuotaExceededError');
+      return patch(...change);
+    });
+    f.queue.enqueue([film('a')]);
+    await f.settle();
+    f.transfers[0]?.finish();
+    await f.settle();
+    expect(f.queue.getSnapshot()).toMatchObject({ active: undefined, held: 'storage' });
+    expect([...f.disk.keys()]).toEqual([]);
+    full = false;
+    f.queue.resume();
+    await f.settle();
+    f.transfers.at(-1)!.finish();
+    await f.settle();
+    expect(f.state('a')).toBe('complete');
+    expect(f.queue.getSnapshot().held).toBeUndefined();
+  });
+
+  it('sweeps again at resume when the first sweep could not read the records', async () => {
+    const f = fixture();
+    vi.spyOn(f.store, 'fileNames').mockImplementationOnce(() => { throw new Error('QuotaExceededError'); });
+    f.queue.enqueue([film('a')]);
+    await f.settle();
+    expect(f.queue.getSnapshot().held).toBe('storage');
+    f.queue.resume();
+    await f.settle();
+    expect(f.calls).toEqual(['list', 'create a']);
+  });
+
   it('takes a title once, whichever of its files it was', async () => {
     const f = fixture();
     expect(f.queue.enqueue([film('a', ['macha:a', 'macha:a2'])], { mediaId: 'macha:a2' })).toBe(1);

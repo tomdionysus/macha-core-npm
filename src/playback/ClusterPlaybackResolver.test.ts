@@ -1319,6 +1319,16 @@ describe('a standby the node would not build', () => {
     expect(deleted[0]).toContain('http://b/api/v1/playback/sessions/orphaned-session');
   });
 
+  it('ignores an id whose node part cannot be decoded', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const resolver = new ClusterPlaybackResolver(new EndpointRegistry(bootstrapEndpoints(['http://b'])));
+
+    await expect(resolver.stop('http://b::100%')).resolves.toBeUndefined();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('builds on the node it is told to, not the one ranked first', async () => {
     // The whole point of the verb. Every other route into another node takes
     // whichever candidate ranks highest; this one takes an instruction. `a` is

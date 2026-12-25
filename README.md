@@ -107,7 +107,7 @@ And a host must still decide what to *say*. A session holding no roles is report
 
 Both are state with rules but no words and no file access; the host words, draws and stores.
 
-- `DownloadStore` keeps the device's download records, and `DownloadQueue` fetches them one at a time. The host supplies `DownloadFiles` (`fetch`, `list`, `remove`). `fetch` must reject any response that is not a success, or an error body is saved as the film. Call `resume()` when the host can carry on and `stop()` when it drops the queue. `getSnapshot().held` says why nothing is moving (`unreachable`, `busy` or `signed-out`); the queue asks a `busy` cluster again itself every minute, and the other two wait for `resume()`. It takes its clock and timer from the host (`now`, `after`). Bytes so far are only in `live`.
+- `DownloadStore` keeps the device's download records, and `DownloadQueue` fetches them one at a time. The host supplies `DownloadFiles` (`fetch`, `list`, `remove`). `fetch` must reject any response that is not a success, or an error body is saved as the film. Call `resume()` when the host can carry on and `stop()` when it drops the queue. `getSnapshot().held` says why nothing is moving (`unreachable`, `busy`, `signed-out`, or `storage` when the device would not save a record); the queue asks a `busy` cluster again itself every minute, and the others wait for `resume()`. It takes its clock and timer from the host (`now`, `after`). Bytes so far are only in `live`.
 - `MusicLibraryStore` keeps an account's favourites, play counts and recently played, and `MusicPlayCounter` decides what counts as a play.
 
 ## What a host supplies

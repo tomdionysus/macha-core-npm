@@ -4,7 +4,7 @@ import { requestNotSent } from '../api/serverConnection.js';
 import { playbackFailureCode, playbackFailureStatus, unreachableEndpointFailure } from '../cluster/endpointFailure.js';
 import { chooseAmongFiles, choosePlaybackInstruction, type ChooseInstructionOptions } from '../playback/choosePlaybackInstruction.js';
 import type { PlaybackResolver, PlaybackSession } from '../playback/PlaybackResolver.js';
-import type { DownloadFailure, DownloadRecord, DownloadStore } from '../state/downloads.js';
+import type { DownloadChange, DownloadFailure, DownloadRecord, DownloadStore } from '../state/downloads.js';
 import type { MediaSummary, PlaybackCapabilities } from '../types.js';
 
 /** How often byte counts are announced, unless the host says otherwise. */
@@ -92,9 +92,11 @@ export interface DownloadProgress {
  * - `unreachable`: no node answered;
  * - `busy`: the cluster had no room for the session (429); the queue also asks
  *   again by itself, every minute;
- * - `signed-out`: there was no session to ask with.
+ * - `signed-out`: there was no session to ask with;
+ * - `storage`: the device would not save a record. The queue does not ask again
+ *   by itself, since each attempt may fetch the whole file.
  */
-export type DownloadHold = 'unreachable' | 'busy' | 'signed-out';
+export type DownloadHold = 'unreachable' | 'busy' | 'signed-out' | 'storage';
 
 export interface DownloadSnapshot {
   /** Every record, the last changed first. */
@@ -178,7 +180,7 @@ export class DownloadQueue {
   private cancelRetry?: () => void;
   private running = false;
   private stopped = false;
-  private swept?: Promise<void>;
+  private swept = false;
   private lastNotifiedAt?: number;
 
   constructor(private readonly deps: DownloadQueueDependencies) {}
@@ -290,30 +292,47 @@ export class DownloadQueue {
     this.running = true;
     try {
       // Before the first download, whose file no record names until it is complete.
-      await (this.swept ??= this.sweep());
+      if (!this.swept) await this.sweep();
+      this.swept = true;
       while (!this.stopped && !this.held) {
-        const next = this.deps.store.pending().find((record) => record.state === 'queued');
+        // With none under way, one that says `downloading` was interrupted.
+        const [next] = this.stored(() => this.deps.store.pending());
         if (!next) break;
         await this.download(next);
       }
+    } catch (error) {
+      if (this.held !== 'storage') throw error;
+      this.changed();
     } finally {
       this.running = false;
     }
   }
 
+  /** Use the store, and hold the queue if the device refuses. */
+  private stored<T>(use: () => T): T {
+    try {
+      return use();
+    } catch (error) {
+      this.held = 'storage';
+      throw error;
+    }
+  }
+
+  private save(mediaId: string, change: DownloadChange): void {
+    this.stored(() => this.deps.store.patch(mediaId, change));
+  }
+
   private async download(record: DownloadRecord): Promise<void> {
-    const { store } = this.deps;
     const { mediaId } = record;
     const job: Job = { mediaId, abort: new AbortController() };
     const { signal } = job.abort;
     this.job = job;
-    store.patch(mediaId, { state: 'downloading', failure: undefined });
-    this.changed();
-
     const partials: DownloadFile[] = [];
     let session: PlaybackSession | undefined;
     let failure: DownloadFailure = { kind: 'session' };
     try {
+      this.save(mediaId, { state: 'downloading', failure: undefined });
+      this.changed();
       const file = await this.fileFor(record, signal);
       if (file.playable) {
         session = await this.deps.sessions.resolve(record.media, this.deps.capabilities(), 0, {
@@ -329,12 +348,12 @@ export class DownloadQueue {
         partials.push(cover);
         const artworkUri = await this.saveCover(record.media, cover, signal);
         stopIfAborted(signal);
-        store.patch(mediaId, {
+        this.save(mediaId, {
           state: 'complete', fileId: session.mediaId, localUri: saved.uri, artworkUri, bytesTotal: saved.bytes ?? session.source.sizeBytes,
         });
         partials.length = 0;
       } else {
-        store.patch(mediaId, { state: 'failed', failure: { kind: 'not-playable' } });
+        this.save(mediaId, { state: 'failed', failure: { kind: 'not-playable' } });
       }
     } catch (error) {
       await this.failed(record, failure, error, signal);
@@ -405,18 +424,19 @@ export class DownloadQueue {
    * An aborted download is queued again if it still has a record: `stop`
    * leaves one, and a cancelled title may have been asked for anew. With no node to be
    * had the queue holds, so that one lost connection does not fail every item.
+   * A record the device would not save is left as it was, to be taken up again.
    */
   private async failed(record: DownloadRecord, failure: DownloadFailure, error: unknown, signal: AbortSignal): Promise<void> {
-    const { store } = this.deps;
+    if (this.held === 'storage') return;
     const hold = signal.aborted ? undefined : failure.kind === 'transfer' ? await this.holdAfterTransfer(record, signal) : holdFor(error);
     if (signal.aborted || hold) {
       this.held = hold;
       if (hold === 'busy' && !this.stopped) this.cancelRetry = this.deps.after(BUSY_RETRY_MS, () => this.start());
-      store.patch(record.mediaId, { state: 'queued' });
+      this.save(record.mediaId, { state: 'queued' });
       return;
     }
     const code = failure.kind === 'session' ? playbackFailureCode(error) : undefined;
-    store.patch(record.mediaId, { state: 'failed', failure: { ...failure, ...(code ? { code } : {}) } });
+    this.save(record.mediaId, { state: 'failed', failure: { ...failure, ...(code ? { code } : {}) } });
   }
 
   /** A host's transfer error does not say whether the connection went, so ask the cluster something. */
@@ -438,7 +458,7 @@ export class DownloadQueue {
   /** Delete what a killed app left: files that no record names, if every record could be read. */
   private async sweep(): Promise<void> {
     const others = this.deps.otherFiles();
-    const own = this.deps.store.fileNames();
+    const own = this.stored(() => this.deps.store.fileNames());
     if (!others || !own) return;
     const files = await this.deps.files.list().catch(() => []);
     for (const file of files) {

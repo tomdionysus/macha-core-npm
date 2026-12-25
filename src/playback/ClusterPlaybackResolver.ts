@@ -1159,7 +1159,12 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     const separator = sessionId.lastIndexOf('::');
     if (separator <= 0) return undefined;
     const endpointId = sessionId.slice(0, separator);
-    const nodeSessionId = decodeURIComponent(sessionId.slice(separator + 2));
+    let nodeSessionId: string;
+    try {
+      nodeSessionId = decodeURIComponent(sessionId.slice(separator + 2));
+    } catch {
+      return undefined;
+    }
     if (!nodeSessionId) return undefined;
     const endpoint = this.registry.candidates().find((candidate) => candidate.endpoint.id === endpointId)?.endpoint;
     if (!endpoint) return undefined;
