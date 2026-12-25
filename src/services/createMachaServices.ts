@@ -61,7 +61,8 @@ export interface MachaServicesOptions {
    * Lets everything waiting on the thread run, between slices of long work.
    * A `setTimeout` of 0 when absent. On React Native that waits for the next
    * frame each time, so hand in `requestIdleCallback`: there it runs as soon
-   * as nothing else is waiting.
+   * as nothing else is waiting. Give it a `timeout`, or on a device that stays
+   * busy the work never goes on (law 2).
    */
   yieldToHost?: () => Promise<void>;
 }
