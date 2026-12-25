@@ -27,6 +27,9 @@ import { orderBooksByPublication, orderBooksInSeries } from './books.js';
 /** How many hits a search returns. */
 const SEARCH_PAGE_SIZE = 50;
 
+/** Room for a few screens of posters without crowding a television's memory. A guess, not a measurement. */
+const ARTWORK_CACHE_BYTES = 32 * 1024 * 1024;
+
 function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? abortError('Artwork consumer cancelled.');
 }
@@ -129,7 +132,9 @@ function place(number: number | null): number {
 }
 
 export class MachaMediaApi implements MediaApi {
+  /** The image seen longest ago first. */
   private readonly artworkCache = new Map<string, Blob>();
+  private artworkCacheSize = 0;
   private readonly artworkRequests = new Map<string, Promise<Blob>>();
   private readonly log = createClientLogger('artwork.api');
   private readonly artworkHost: ArtworkHostPreference;
@@ -137,13 +142,15 @@ export class MachaMediaApi implements MediaApi {
   /**
    * Whole lists are mapped in `slices`, so a large library never holds the
    * thread. `articles` is asked at each use, since the server's list arrives
-   * after this is built.
+   * after this is built. At most `artworkCacheBytes` of images are held, or
+   * the newest alone if it is larger.
    */
   constructor(
     private readonly catalogue: CatalogueApi,
     private readonly slices: TimeSlices,
     artworkHost: ArtworkHostPreference = new ArtworkHostPreference(),
     private readonly articles: () => TitleArticles = () => undefined,
+    private readonly artworkCacheBytes = ARTWORK_CACHE_BYTES,
   ) {
     this.artworkHost = artworkHost;
   }
@@ -418,7 +425,10 @@ export class MachaMediaApi implements MediaApi {
   artwork(ref: ArtworkRef, signal?: AbortSignal): Promise<Blob> {
     if (signal?.aborted) return Promise.reject(abortReason(signal));
     const cached = this.artworkCache.get(ref.id);
-    if (cached) return Promise.resolve(cached);
+    if (cached) {
+      this.holdArtwork(ref.id, cached);
+      return Promise.resolve(cached);
+    }
 
     let pending = this.artworkRequests.get(ref.id);
     if (!pending) {
@@ -428,7 +438,7 @@ export class MachaMediaApi implements MediaApi {
       // HTTP/2), which a hand-rolled JS-side queue can only approximate and
       // risks quietly wedging (a leaked slot silently starves the rest).
       pending = this.catalogue.artwork(ref.id).then((blob) => {
-        this.artworkCache.set(ref.id, blob);
+        this.holdArtwork(ref.id, blob);
         this.artworkRequests.delete(ref.id);
         this.log.debug('request-complete', { artworkId: ref.id, sizeBytes: blob.size });
         // This path does not learn the host: `CatalogueApi.artwork` walks
@@ -450,7 +460,23 @@ export class MachaMediaApi implements MediaApi {
   }
 
   invalidateArtwork(ref: ArtworkRef): void {
-    this.artworkCache.delete(ref.id);
+    this.dropArtwork(ref.id);
+  }
+
+  /** Puts an image last in line to go, and lets the first go until the rest fit. */
+  private holdArtwork(id: string, blob: Blob): void {
+    this.dropArtwork(id);
+    this.artworkCache.set(id, blob);
+    this.artworkCacheSize += blob.size;
+    for (const oldest of this.artworkCache.keys()) {
+      if (this.artworkCacheSize <= this.artworkCacheBytes || oldest === id) return;
+      this.dropArtwork(oldest);
+    }
+  }
+
+  private dropArtwork(id: string): void {
+    this.artworkCacheSize -= this.artworkCache.get(id)?.size ?? 0;
+    this.artworkCache.delete(id);
   }
 
   private async summaries(kind: CatalogueKind, signal?: AbortSignal): Promise<MediaSummary[]> {

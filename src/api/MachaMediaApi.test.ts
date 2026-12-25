@@ -317,6 +317,56 @@ describe('MachaMediaApi', () => {
     expect(requests).toBe(2);
   });
 
+  describe('holds only so much artwork', () => {
+    /** Each image is ten bytes, and the cache holds `limit`. */
+    function holding(limit: number) {
+      const catalogue = new FakeCatalogue();
+      const asked: string[] = [];
+      catalogue.artwork = (id) => {
+        asked.push(id);
+        return Promise.resolve(new Blob(['x'.repeat(10)]));
+      };
+      const api = new MachaMediaApi(catalogue, AT_ONCE, undefined, undefined, limit);
+      const view = (id: string) => api.artwork({ id, mimeType: 'image/jpeg' });
+      return { api, asked, view };
+    }
+
+    it('and lets the image not seen for longest go first', async () => {
+      const { asked, view } = holding(25);
+      await view('a');
+      await view('b');
+      await view('a');
+      await view('c');
+      asked.length = 0;
+      await view('a');
+      await view('c');
+      expect(asked).toEqual([]);
+      await view('b');
+      expect(asked).toEqual(['b']);
+    });
+
+    it('and keeps the newest though it is over the limit alone', async () => {
+      const { asked, view } = holding(5);
+      await view('a');
+      await view('a');
+      expect(asked).toEqual(['a']);
+      await view('b');
+      await view('a');
+      expect(asked).toEqual(['a', 'b', 'a']);
+    });
+
+    it('and counts an invalidated image no longer', async () => {
+      const { api, asked, view } = holding(20);
+      await view('a');
+      await view('b');
+      api.invalidateArtwork({ id: 'b', mimeType: 'image/jpeg' });
+      await view('c');
+      asked.length = 0;
+      await view('a');
+      await view('c');
+      expect(asked).toEqual([]);
+    });
+  });
 });
 
 describe('where artwork can be fetched from', () => {

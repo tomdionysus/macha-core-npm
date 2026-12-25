@@ -29,11 +29,11 @@ With the clients:
 - Phone: its sliced sort, launch fix and windowed Films, TV and Music grids are on its `develop`; nothing waits on core. It has `FakeCatalogueLists(count, kinds)` for measuring them (`ead6523`).
 - Tizen TV: sliced sort wired, uncommitted until core is on npm; it will time its A to Z index and Search on a set.
 - Android TV, when its session starts: also to pause with `requestIdleCallback` (`yieldToHost`, or its own `TimeSlices`), with a `timeout`.
-- Law 2 has the server's new text (2026-12-25, macha `48cfc014`; Tom's "Carry it as written", relayed by LDC through Macha), carried into `docs/principles-and-laws.md` with the classes in the client's terms. `macha-client`'s copy is not core's to change and waits on its session. Not yet checked: every kind of background and loader work in core against the new gate (none may be starved).
+- Law 2's new text is in core's docs (`COMPLETED.md`). `macha-client`'s copy is not core's to change and waits on its session. The phone's idle pauses have a `timeout` of 100 ms (its `27d90a6`, local; not yet measured on the A85). Core, not yet checked: every kind of background and loader work in core against the new gate (none may be starved).
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from "Law 2: the server's new text" (2026-12-25, `dist:hash` `3cd2ea8dc86f`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, the three mends of `f8d0029` and `970c02f`, and the body deadline. No device has a build with these.
+`dist` is built from "Artwork: a limit on what is held in memory" (2026-12-25, `dist:hash` `a6c5523befaa`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, the three mends of `f8d0029` and `970c02f`, and the body deadline. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Written on Macha's `feature/stack-config` (`03e1f170`, with `docs/api.md`), on no live node; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
