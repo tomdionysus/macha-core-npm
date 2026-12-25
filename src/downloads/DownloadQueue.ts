@@ -17,6 +17,13 @@ const DEFAULT_NOTIFY_INTERVAL_MS = 400;
  */
 const MAX_PROGRESS_GAP_MS = 10_000;
 
+/**
+ * How long until a cluster that had no room is asked again. Nothing says when
+ * a session there ends, and a download must finish however busy the viewers
+ * keep the cluster (law 2).
+ */
+const BUSY_RETRY_MS = 60_000;
+
 /** A file of the host's download folders: the media itself, or its cover. */
 export interface DownloadFile {
   kind: 'media' | 'artwork';
@@ -69,6 +76,8 @@ export interface DownloadQueueDependencies {
   recordTransfer?(url: string, bytes: number, durationMs: number): void;
   /** A duration clock, as `machaHost().now()` is. */
   now(): number;
+  /** Run something once, `ms` from now, as `setTimeout` does; answers what cancels it. */
+  after(ms: number, run: () => void): () => void;
   notifyIntervalMs?: number;
 }
 
@@ -81,7 +90,8 @@ export interface DownloadProgress {
  * Why nothing is being fetched though something is queued. It stays so until
  * `resume`, or until something is queued or retried:
  * - `unreachable`: no node answered;
- * - `busy`: the cluster had no room for the session (429);
+ * - `busy`: the cluster had no room for the session (429); the queue also asks
+ *   again by itself, every minute;
  * - `signed-out`: there was no session to ask with.
  */
 export type DownloadHold = 'unreachable' | 'busy' | 'signed-out';
@@ -165,6 +175,7 @@ export class DownloadQueue {
   private snapshot?: DownloadSnapshot;
   private job?: Job;
   private held?: DownloadHold;
+  private cancelRetry?: () => void;
   private running = false;
   private stopped = false;
   private swept?: Promise<void>;
@@ -252,6 +263,7 @@ export class DownloadQueue {
   /** Stop fetching. What was under way is queued again, for `resume`. */
   stop(): void {
     this.stopped = true;
+    this.cancelRetry?.();
     this.job?.abort.abort();
   }
 
@@ -268,6 +280,7 @@ export class DownloadQueue {
   private start(): void {
     this.stopped = false;
     this.held = undefined;
+    this.cancelRetry?.();
     this.changed();
     void this.run();
   }
@@ -398,6 +411,7 @@ export class DownloadQueue {
     const hold = signal.aborted ? undefined : failure.kind === 'transfer' ? await this.holdAfterTransfer(record, signal) : holdFor(error);
     if (signal.aborted || hold) {
       this.held = hold;
+      if (hold === 'busy' && !this.stopped) this.cancelRetry = this.deps.after(BUSY_RETRY_MS, () => this.start());
       store.patch(record.mediaId, { state: 'queued' });
       return;
     }

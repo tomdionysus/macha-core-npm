@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PlaybackMediaFacts } from '../api/PlaybackFactsApi.js';
 import { MachaConnectionError } from '../api/serverConnection.js';
+import { MachaPlaybackError } from '../playback/MachaPlaybackResolver.js';
 import type { PlaybackSession } from '../playback/PlaybackResolver.js';
 import { memoryStorage } from '../runtime/host.js';
 import { DownloadStore } from '../state/downloads.js';
@@ -42,6 +43,19 @@ function fixture(options: { otherFiles?: () => ReadonlySet<string> | undefined; 
   const transfers: Transfer[] = [];
   const calls: string[] = [];
   const cluster = { facts: undefined as PlaybackMediaFacts[] | undefined, down: false, refuse: undefined as unknown };
+  const timers: Array<{ run: () => void; ms: number; live: boolean }> = [];
+  const after = (ms: number, run: () => void) => {
+    const timer = { run, ms, live: true };
+    timers.push(timer);
+    return () => { timer.live = false; };
+  };
+  /** The one timer that is set goes off. */
+  const ring = () => {
+    const [timer, ...others] = timers.filter(({ live }) => live);
+    expect(others).toEqual([]);
+    timer!.live = false;
+    timer!.run();
+  };
   const files = {
     fetch: (url: string, target: DownloadFile, transfer: DownloadTransferOptions) => {
       disk.set(target.name, target);
@@ -82,10 +96,11 @@ function fixture(options: { otherFiles?: () => ReadonlySet<string> | undefined; 
     otherFiles: options.otherFiles ?? (() => new Set()),
     recordTransfer,
     now: () => clock.now,
+    after,
   });
   const settle = async () => { for (let turn = 0; turn < 40; turn += 1) await Promise.resolve(); };
   const state = (id: string) => store.get(`macha:${id}`)?.state;
-  return { storage, clock, store, disk, transfers, calls, cluster, facts, resolve, stop, recordTransfer, queue, settle, state };
+  return { storage, clock, store, disk, transfers, calls, cluster, facts, resolve, stop, recordTransfer, queue, settle, state, timers, ring };
 }
 
 describe('DownloadQueue', () => {
@@ -115,6 +130,37 @@ describe('DownloadQueue', () => {
     await f.settle();
     expect(f.transfers.map((transfer) => transfer.url)).toEqual(['http://n/a', 'http://n/b']);
     expect(f.calls.indexOf('stop s-a')).toBeLessThan(f.calls.indexOf('create b'));
+  });
+
+  it('asks again by itself when the cluster had no room, as often as it takes', async () => {
+    const f = fixture();
+    f.cluster.refuse = new MachaPlaybackError('full', 429, 'session_limit');
+    f.queue.enqueue([film('a')]);
+    await f.settle();
+    expect(f.queue.getSnapshot().held).toBe('busy');
+    expect(f.timers.map(({ ms }) => ms)).toEqual([60_000]);
+    f.ring();
+    await f.settle();
+    expect(f.queue.getSnapshot().held).toBe('busy');
+    f.cluster.refuse = undefined;
+    f.ring();
+    await f.settle();
+    expect(f.queue.getSnapshot()).toMatchObject({ active: 'macha:a', held: undefined });
+    expect(f.timers.filter(({ live }) => live)).toEqual([]);
+  });
+
+  it('sets no such timer when stopped, or for a hold that something else ends', async () => {
+    const f = fixture();
+    f.cluster.refuse = new MachaPlaybackError('full', 429, 'session_limit');
+    f.queue.enqueue([film('a')]);
+    await f.settle();
+    f.queue.stop();
+    expect(f.timers.map(({ live }) => live)).toEqual([false]);
+    f.cluster.down = true;
+    f.queue.resume();
+    await f.settle();
+    expect(f.queue.getSnapshot().held).toBe('unreachable');
+    expect(f.timers).toHaveLength(1);
   });
 
   it('takes a title once, whichever of its files it was', async () => {

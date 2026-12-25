@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A download asks again when the cluster had no room (2026-12-25)
+
+Found by checking core against law 2's new gate. `DownloadQueue` held on a 429 until the host called `resume`, and none of the host's cues for that (a session, a node back, the app active) happens when a slot frees, so with the app left open a download waited for ever behind viewers. A `busy` hold now asks again every minute; `unreachable` and `signed-out` still wait for their cue. The timer is handed in: `after(ms, run)`, a new required dependency. Two tests, each seen red first. `TimeSlices` and `CatalogueShardCache` were read against the same gate and passed. Gate: 1923 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## A start survives a long-poll that is cut off (2026-12-25)
 
 `MachaPlaybackResolver.followStart` said a long-poll cut by a hop nobody can see must not read as a failed start, and then failed the start on a dropped connection or a proxy's 504. It asks again once now; two in a row end the start, so a node that has gone is still left at once. A start or change ended by an error is also dropped on the node, which it was only on an abort or when progress stopped, and the failover does not wait for that request. A 404 sends none. Four tests seen red first, and one guard that was already green (the 404). Read and left: a create accepted after its deadline is closed once with no retry, as the node drops an unused session after 120 s itself; core holds an unplayed standby for 8 to 30 s, inside that. Gate: 1921 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
