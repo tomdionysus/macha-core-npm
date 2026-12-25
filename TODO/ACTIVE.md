@@ -16,7 +16,6 @@ Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
 3. The rest of *Core to build or settle*. The low register, the coverage reads and the check against law 2's new gate are finished (2026-12-24 and 25, `COMPLETED.md`); what is left there waits on Tom, a client or the server. Coverage was last measured at `48da706`: statements 92.92%, branches 87.35%, functions 92.56%, lines 96.52%.
-4. **The process-wide host goes** (seen 2026-12-25; waits on Tom for when). `machaHost()` in `runtime/host.ts` is a service locator that detects the environment itself, and about 20 files take the clock, storage, identifiers or origin from it, some as a constructor default. Tom's IoC rule forbids it. With it go the module-level `probeSequence` (`probeUrl.ts`, with `Date.now()`) and `clusterUnreachableReported` (`serverConnection.ts`), and the module's connection events should be checked too; an IoC check test then holds the line. It changes how a client starts core: each builds the host object and hands it to `createMachaServices` and the stores.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -130,6 +129,7 @@ The change, every list `readonly string[] | undefined` and last, required so a f
 - **No facts: retry, bounded, then decide without them.**
 - **The session check on a timer** is the one exception to "never on a timer", because it cancels and cleans up.
 - **An import's source stays by default on clear** (2026-11-01, external sources): core sends no `remove_source`.
+- **The process-wide host stays, as a known exception to the IoC rule** (Tom, 2026-12-25, asked when to remove it: "Leave it"). That is `machaHost()` in `runtime/host.ts`, which about 20 files read. New code still takes its clock, storage and the rest through the constructor. Do not raise it again unasked.
 
 ## Release procedure
 
