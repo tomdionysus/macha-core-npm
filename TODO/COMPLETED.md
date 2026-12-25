@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## The queue index names an item in the list as given (2026-12-25)
+
+`PlaybackQueueStore.replace` and `setItems` drop what cannot be played, then applied the caller's index to what was left, so an unplayable item ahead of the chosen one started a later track, and an edit lost the playing item's position. The index is now carried across the drop; where it names a dropped item, the next playable one is used. A client that filters its own list first sees no change. Three new tests, two seen red first. Gate: 1910 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## A retry keeps what was asked for (2026-12-25)
 
 Two faults in `PlaybackRuntime`, found by reading it for its unrun branches.

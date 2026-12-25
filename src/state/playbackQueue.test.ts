@@ -244,3 +244,33 @@ describe('a queue of a whole library', () => {
     expect(store.getSnapshot()?.items).toHaveLength(5_001);
   });
 });
+
+describe('the index a caller gives', () => {
+  // It names an item in the list as passed, which may hold things a queue
+  // drops. Applied to what is left, it chose a later item than the viewer did.
+  const album = { id: 'album', kind: 'album', title: 'album', mediaIds: [] } as unknown as MediaSummary;
+  const mixed = [album, track('one'), track('two'), track('three')];
+  const fresh = () => new PlaybackQueueStore('client', 'viewer', new MemoryStorage());
+  const playing = (state: ReturnType<PlaybackQueueStore['getSnapshot']>) => state?.items[state.currentIndex]?.id;
+
+  it('still names its item once a new queue has dropped what it cannot play', () => {
+    expect(playing(fresh().replace(mixed, 1))).toBe('one');
+    expect(playing(fresh().setItems(mixed, 2))).toBe('two');
+  });
+
+  it('still names the playing item in an edit, which keeps its position', () => {
+    const store = fresh();
+    store.replace([track('one'), track('two'), track('three')], 1);
+    store.updatePosition(42_000);
+    const edited = store.setItems(mixed, 2);
+    expect(playing(edited)).toBe('two');
+    expect(edited?.positionMs).toBe(42_000);
+  });
+
+  it('goes to the next playable item when it names one that is dropped, and stays in the queue', () => {
+    expect(playing(fresh().replace(mixed, 0))).toBe('one');
+    expect(playing(fresh().replace([track('one'), album], 1))).toBe('one');
+    expect(playing(fresh().replace(mixed, -1))).toBe('one');
+    expect(playing(fresh().replace(mixed, 99))).toBe('three');
+  });
+});

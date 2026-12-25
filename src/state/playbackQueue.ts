@@ -23,6 +23,15 @@ export function isPlayable(item: MediaSummary): boolean {
   return item.kind === 'movie' || item.kind === 'episode' || item.kind === 'track';
 }
 
+/**
+ * Where `items[index]` stands once a queue has dropped what it cannot play:
+ * the next playable item where it was itself dropped, held to the queue.
+ */
+function playableIndex(items: readonly MediaSummary[], index: number): number {
+  const before = items.slice(0, Math.max(0, index)).filter(isPlayable).length;
+  return Math.max(0, Math.min(items.filter(isPlayable).length - 1, before));
+}
+
 function validState(value: unknown): value is PlaybackQueueState {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Partial<PlaybackQueueState>;
@@ -143,10 +152,11 @@ export class PlaybackQueueStore {
     return this.getSnapshot();
   }
 
+  /** Begin a new queue at `items[currentIndex]`, from its start. */
   replace(items: readonly MediaSummary[], currentIndex = 0): PlaybackQueueState {
     const playableItems = items.filter(isPlayable);
     if (playableItems.length === 0) throw new Error('Playback queue cannot be empty.');
-    const boundedIndex = Math.max(0, Math.min(playableItems.length - 1, currentIndex));
+    const boundedIndex = playableIndex(items, currentIndex);
     const next: PlaybackQueueState = {
       items: playableItems,
       currentIndex: boundedIndex,
@@ -182,8 +192,8 @@ export class PlaybackQueueStore {
       return undefined;
     }
     const current = this.current();
-    if (!current) return this.replace(playableItems, currentIndex);
-    const boundedIndex = Math.max(0, Math.min(playableItems.length - 1, currentIndex));
+    if (!current) return this.replace(items, currentIndex);
+    const boundedIndex = playableIndex(items, currentIndex);
     const wasPlaying = current.items[current.currentIndex]?.id;
     const nowPlaying = playableItems[boundedIndex]?.id;
     const next: PlaybackQueueState = {
