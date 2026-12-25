@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapEndpoints, EndpointRegistry, MEDIA_THROUGHPUT_MAX_AGE_MS, MEDIA_THROUGHPUT_MIN_SAMPLES } from '../cluster/EndpointRegistry.js';
 import { EndpointBandwidth } from '../cluster/EndpointBandwidth.js';
 import type { MediaSummary, PlaybackCapabilities } from '../types.js';
@@ -1113,6 +1113,61 @@ describe('a regeneration whose close never comes back', () => {
     const startedAt = Date.now();
     await resolver.regenerate(dead, media, capabilities, 30_000, { mode: 'direct' });
     expect(Date.now() - startedAt).toBeLessThan(1_000);
+  });
+});
+
+describe('a generation nobody will use, whose first close fails', () => {
+  const HOME = 'http://home-unused-close.test';
+  const OTHER = 'http://other-unused-close.test';
+
+  /** `OTHER` admits what `admitted` answers, and its first close is lost. */
+  function losingFirstClose(admitted: () => Promise<Response>) {
+    const closes: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: RequestInit) => {
+      const away = String(url).startsWith(OTHER);
+      if (init?.method === 'DELETE') {
+        if (away) closes.push(String(url));
+        if (away && closes.length === 1) throw new TypeError('Failed to fetch');
+        return new Response(null, { status: 204 });
+      }
+      return away ? admitted() : created(wireSession('home'));
+    }));
+    return closes;
+  }
+  const created = (body: unknown) => new Response(JSON.stringify(body), { status: 201, headers: { 'Content-Type': 'application/json' } });
+  const remuxed = () => Promise.resolve(created({
+    ...wireSession('unused'),
+    mode: 'remux',
+    stream: { url: '/api/v1/playback/stream/unused/index.m3u8', mime_type: 'application/vnd.apple.mpegurl', subtitle_url: null },
+  }));
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is closed again when it was admitted after the deadline', async () => {
+    let admitLate!: () => void;
+    const closes = losingFirstClose(() => new Promise((resolve) => { admitLate = () => resolve(created(wireSession('unused'))); }));
+    const resolver = new ClusterPlaybackResolver(new EndpointRegistry(bootstrapEndpoints([OTHER, HOME])), undefined, 5);
+    const starting = resolver.resolve(media, capabilities, undefined, { mode: 'direct' });
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await starting).endpoint?.id).toBe(HOME);
+
+    admitLate();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(closes).toEqual(Array(2).fill(`${OTHER}/api/v1/playback/sessions/unused`));
+  });
+
+  it.each([
+    ['a standby', (resolver: ClusterPlaybackResolver, active: PlaybackSession) => resolver.prepareAlternate(active, media, capabilities, 0, { mode: 'direct' })],
+    ['a move', (resolver: ClusterPlaybackResolver, active: PlaybackSession) => resolver.prepareOn(OTHER, active, media, capabilities, 0, { mode: 'direct' })],
+  ])('is closed again when %s came back in another mode', async (_name, prepare) => {
+    const closes = losingFirstClose(remuxed);
+    const resolver = new ClusterPlaybackResolver(new EndpointRegistry(bootstrapEndpoints([HOME, OTHER])), undefined, 5_000);
+    const active = await resolver.resolve(media, capabilities, undefined, { mode: 'direct' });
+    expect(await prepare(resolver, active)).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(closes).toEqual(Array(2).fill(`${OTHER}/api/v1/playback/sessions/unused`));
   });
 });
 

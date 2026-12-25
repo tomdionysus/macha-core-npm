@@ -527,38 +527,9 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
   }
 
   /**
-   * Build a generation on a node the viewer chose, rather than on whichever
-   * node ranks first.
-   *
-   * **The verb core did not have.** `PlaybackUpdate` is
-   * `{preferences, seekMs, mediaId}` and every other way into another node is
-   * entered on failure, so "serve this from that node instead" had no
-   * expression at all. A client that wanted it had to close the generation and
-   * start a new one, which is a visible gap: 13.2 s measured on a web client
-   * moving between fi-1 and gbni-1, against machinery built to be invisible.
-   *
-   * **Acquire before release, and it costs nothing to do so.** The server
-   * counts `max_sessions_per_account` per node (`sessions_held_by_locked`
-   * iterates that node's own session map), so holding the old generation while
-   * the new one comes up does not spend an account slot twice. The one case
-   * that does is moving to a node where this account already holds sessions,
-   * which a caller can check first because the listing is per node too. This
-   * therefore never stops the outgoing generation: it returns the replacement
-   * and leaves the swap and the release to the caller, exactly as
-   * `prepareAlternate` does.
-   *
-   * **A move is not a re-plan.** `withServedSegmentContainer` restates the
-   * container the player is already consuming, and a replacement that comes
-   * back in a different mode is stopped and refused rather than returned:
-   * a viewer asking for a different *node* has not asked for a different
-   * *transform*, and silently delivering one is how a deliberate action turns
-   * into a surprise.
-   *
-   * Returns `undefined` when the target is the node already serving, when it
-   * is not a candidate this registry knows, or when the node would not build
-   * an equivalent generation. Unlike `prepareAlternate` this is not
-   * opportunistic (it is a viewer's instruction), so the error from a node
-   * that refuses is allowed to propagate rather than being swallowed.
+   * Waits for a generation to have made its first media, for as long as its
+   * node may take. `unknown` when the node does not say, does not answer in
+   * that time, or the caller left.
    */
   async awaitProduced(session: PlaybackSession, signal?: AbortSignal): Promise<'produced' | 'gone' | 'unknown'> {
     if (!session.production) return 'unknown';
@@ -597,6 +568,40 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     return kind ? this.registry.generationStartEstimate(endpointId, kind) : undefined;
   }
 
+  /**
+   * Build a generation on a node the viewer chose, rather than on whichever
+   * node ranks first.
+   *
+   * **The verb core did not have.** `PlaybackUpdate` is
+   * `{preferences, seekMs, mediaId}` and every other way into another node is
+   * entered on failure, so "serve this from that node instead" had no
+   * expression at all. A client that wanted it had to close the generation and
+   * start a new one, which is a visible gap: 13.2 s measured on a web client
+   * moving between fi-1 and gbni-1, against machinery built to be invisible.
+   *
+   * **Acquire before release, and it costs nothing to do so.** The server
+   * counts `max_sessions_per_account` per node (`sessions_held_by_locked`
+   * iterates that node's own session map), so holding the old generation while
+   * the new one comes up does not spend an account slot twice. The one case
+   * that does is moving to a node where this account already holds sessions,
+   * which a caller can check first because the listing is per node too. This
+   * therefore never stops the outgoing generation: it returns the replacement
+   * and leaves the swap and the release to the caller, exactly as
+   * `prepareAlternate` does.
+   *
+   * **A move is not a re-plan.** `withServedSegmentContainer` restates the
+   * container the player is already consuming, and a replacement that comes
+   * back in a different mode is stopped and refused rather than returned:
+   * a viewer asking for a different *node* has not asked for a different
+   * *transform*, and silently delivering one is how a deliberate action turns
+   * into a surprise.
+   *
+   * Returns `undefined` when the target is the node already serving, when it
+   * is not a candidate this registry knows, or when the node would not build
+   * an equivalent generation. Unlike `prepareAlternate` this is not
+   * opportunistic (it is a viewer's instruction), so the error from a node
+   * that refuses is allowed to propagate rather than being swallowed.
+   */
   async prepareOn(
     endpointId: string,
     activeSession: PlaybackSession,
@@ -645,7 +650,7 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     );
     if (moved.mode === activeSession.mode) return moved;
     this.log.info('move-declined', { reason: 'mode-changed', endpointId, from: activeSession.mode, to: moved.mode });
-    await this.stop(moved.sessionId).catch(() => undefined);
+    await this.releaseFailedSession(moved);
     return undefined;
   }
 
@@ -703,7 +708,10 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     const owned = this.sessions.get(failedSession.sessionId);
     if (!owned) return Promise.resolve();
     this.sessions.delete(failedSession.sessionId);
+    return this.closeWithRetries(owned);
+  }
 
+  private closeWithRetries(owned: { endpoint: MachaEndpoint; resolver: MachaPlaybackResolver; nodeSessionId: string }): Promise<void> {
     // Resolves when the *first* close settles, either way; the retry ladder
     // below goes on in the background regardless. Failing over does not wait
     // (it is going to a different node, so the old node's slot is not in its
@@ -779,7 +787,7 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
         this.generationAttemptTimeoutMs,
       );
       if (alternate.mode === activeSession.mode) return alternate;
-      await this.stop(alternate.sessionId).catch(() => undefined);
+      await this.releaseFailedSession(alternate);
       return undefined;
     } catch (error) {
       // Standby preparation is opportunistic and must never become a viewer
@@ -978,20 +986,6 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     }
   }
 
-  /**
-   * Ask the node that issued this generation whether it still holds it.
-   *
-   * Pinned to the owning node; there is no walk and no failover. Every other
-   * node would answer `404` truthfully for a session it never had, so asking a
-   * second one could only produce a confident wrong answer.
-   *
-   * **Records nothing against the endpoint, in either direction.** A `404` is
-   * the node answering correctly and is the whole point of asking; anything
-   * else throws, and whatever the caller does about that will charge the node
-   * on its own terms. A probe that moved the registry would make asking a
-   * question cost the node something, which is how a diagnostic turns into the
-   * fault it was meant to diagnose.
-   */
   /** A session's endpoint, with the node's own name where the registry knows it. */
   private sessionEndpoint(endpoint: MachaEndpoint): NonNullable<PlaybackSession['endpoint']> {
     const name = this.registry.nodeName(endpoint.id);
@@ -1006,6 +1000,20 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
     for (const resolver of this.resolvers.values()) resolver.closePendingForPageExit();
   }
 
+  /**
+   * Ask the node that issued this generation whether it still holds it.
+   *
+   * Pinned to the owning node; there is no walk and no failover. Every other
+   * node would answer `404` truthfully for a session it never had, so asking a
+   * second one could only produce a confident wrong answer.
+   *
+   * **Records nothing against the endpoint, in either direction.** A `404` is
+   * the node answering correctly and is the whole point of asking; anything
+   * else throws, and whatever the caller does about that will charge the node
+   * on its own terms. A probe that moved the registry would make asking a
+   * question cost the node something, which is how a diagnostic turns into the
+   * fault it was meant to diagnose.
+   */
   async sessionAlive(sessionId: string, signal?: AbortSignal): Promise<boolean> {
     // Recovered from the id when the map has no entry, for the same reason
     // `stop` does: this is pinned to the owning node, and the id names it. A
@@ -1062,15 +1070,8 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
       endpoint: endpoint.baseUrl,
       sessionId: session.sessionId,
     });
-    void resolver.stop(session.sessionId).catch((error) => {
-      // Nothing else will try: this session was never recorded, so no cleanup
-      // path knows it exists. Saying so is the whole of what can be done.
-      this.log.warn('late-generation-close-failed', {
-        endpointId: endpoint.id,
-        sessionId: session.sessionId,
-        error,
-      });
-    });
+    // This session was never recorded, so no other cleanup path knows of it.
+    void this.closeWithRetries({ endpoint, resolver, nodeSessionId: session.sessionId });
   }
 
   /**

@@ -8,6 +8,10 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## An unused generation's close is retried (2026-12-25)
+
+`ClusterPlaybackResolver` gave one close, and no more, to a generation admitted after the deadline and to a standby or move that came back in another mode. If that one was lost, the node held the session, and on a one-slot node its only transcode, until it went idle (30 minutes by default). All three now go through the ladder a failed session's close has: five attempts, then again when that node next answers. A lost close of an unused generation is no longer counted against the node. Three new tests, each seen red first. Two doc comments that sat over the wrong methods are back over `prepareOn` and `sessionAlive`. Read and left: a prepared alternate that `failover` turns down is closed by the coordinator's expiry timer. Gate: 1916 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## Artwork held in memory has a limit (2026-12-25)
 
 `MachaMediaApi.artwork` kept every image it ever fetched, originals at that, until the app closed; the web and Tizen TV clients call it. It now holds 32 MB (a guess, and a constructor option), letting the image not seen for longest go first, and keeps the newest even when it is larger than the limit alone. The rest of the file was read and left: an artwork request in flight when `invalidateArtwork` is called stands, since it is normally the fresh fetch after another view's bad decode. Three new tests, two seen red first. Gate: 1913 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.

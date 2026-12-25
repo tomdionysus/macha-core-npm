@@ -33,7 +33,7 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from "Artwork: a limit on what is held in memory" (2026-12-25, `dist:hash` `a6c5523befaa`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, the three mends of `f8d0029` and `970c02f`, and the body deadline. No device has a build with these.
+`dist` is built from "Playback: an unused generation's close is retried" (2026-12-25, `dist:hash` `e3b9ae5d0bb4`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, the three mends of `f8d0029` and `970c02f`, and the body deadline. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Written on Macha's `feature/stack-config` (`03e1f170`, with `docs/api.md`), on no live node; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
