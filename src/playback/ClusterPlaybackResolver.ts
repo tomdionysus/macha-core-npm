@@ -596,7 +596,8 @@ export class ClusterPlaybackResolver implements PlaybackResolver {
    * *transform*, and silently delivering one is how a deliberate action turns
    * into a surprise.
    *
-   * Returns `undefined` when the target is the node already serving, when it
+   * Returns `undefined` when the target is the address already serving (another
+   * address of the same node is another path, and may be asked for), when it
    * is not a candidate this registry knows, or when the node would not build
    * an equivalent generation. Unlike `prepareAlternate` this is not
    * opportunistic (it is a viewer's instruction), so the error from a node

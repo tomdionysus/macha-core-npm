@@ -8,6 +8,11 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## Two things read and left as they are (2026-12-25)
+
+- `prepareOn` takes another address of the node already serving. **Decision:** left so, because another address is another path, and a viewer may choose it for that. Its comment now says address, not node.
+- A start's long-poll that times out is logged as the error `http-failed`. **Decision:** left so, because the limit is the node's own hold plus the transport allowance, so the node has missed an answer.
+
 ## A download holds when the device will not save its record (2026-12-25)
 
 A store write that threw inside `DownloadQueue.run` was an unhandled rejection and left the download shown as under way. The queue now holds with the new `held: 'storage'`, clears up the partial file, and goes on at `resume()`, or when something is queued or retried. **Decision:** no retry of its own, because a full device does not clear by waiting and each attempt may fetch the whole film. A record left at `downloading` with no download under way is taken up again. `enqueue`, `resume` and `retry` still throw to the caller when their own write is refused. Also, `stop` no longer throws on a session id whose node part cannot be decoded. Four tests, each red first; suite 1927 in 98 files, build exit 0. Fakes only.

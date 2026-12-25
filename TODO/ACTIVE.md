@@ -16,10 +16,7 @@ Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
 3. The rest of *Core to build or settle*. The low register, the coverage reads and the check against law 2's new gate are finished (2026-12-24 and 25, `COMPLETED.md`); what is left there waits on Tom, a client or the server. Coverage was last measured at `48da706`: statements 92.92%, branches 87.35%, functions 92.56%, lines 96.52%.
-4. Core's own, waiting on nobody, seen while reading and not yet judged:
-   - `prepareOn` declines only the same endpoint id, not another address of the same node.
-   - Module-level mutable state: `probeSequence` in `probeUrl.ts` (with `Date.now()`), `clusterUnreachableReported` in `serverConnection.ts`. This repo has no IoC check test.
-   - A long-poll that times out, which is ordinary, is logged as the error `http-failed`.
+4. **The process-wide host goes** (seen 2026-12-25; waits on Tom for when). `machaHost()` in `runtime/host.ts` is a service locator that detects the environment itself, and about 20 files take the clock, storage, identifiers or origin from it, some as a constructor default. Tom's IoC rule forbids it. With it go the module-level `probeSequence` (`probeUrl.ts`, with `Date.now()`) and `clusterUnreachableReported` (`serverConnection.ts`), and the module's connection events should be checked too; an IoC check test then holds the line. It changes how a client starts core: each builds the host object and hands it to `createMachaServices` and the stores.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -37,7 +34,7 @@ With the clients:
 
 Later, core: a view hint when a season, album or grid page opens. Macha asked for it (2026-12-22): core asks only for listed sizes, so the hint is what gets the others made. The route comes in its announcement.
 
-`dist` is built from "Downloads: hold when the device will not save a record" (2026-12-25, `dist:hash` `ebd648c25608`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, the three mends of `f8d0029` and `970c02f`, and the body deadline. No device has a build with these.
+`dist` is built from "Downloads: hold when the device will not save a record" (2026-12-25, `dist:hash` `9cdc30548ffb`), with the `refused` kind, the start-cost estimate, the player contract, the music library, downloads, the quality cap mend, the two standby mends, load and deadlines kept for every address of a node, the three mends of `f8d0029` and `970c02f`, and the body deadline. No device has a build with these.
 
 Macha: Tom has said yes to `sort_title` following a title-only edit, in 0.98.0. A `PATCH` of `title` alone moves a `sort_title` that is empty or equal to the old title; a chosen one is kept. Written on Macha's `feature/stack-config` (`03e1f170`, with `docs/api.md`), on no live node; nothing for core to do. Nodes stay on 0.97.3 until the live inputs are done.
 
