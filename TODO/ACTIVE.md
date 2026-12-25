@@ -4,7 +4,7 @@ Open work for `@machafoundation/core`, rationalised 2026-12-02. Read [HANDOVER.m
 
 Each item says who it waits on. "Tom" means a decision, "core" means core builds it, and a client or the server means evidence or a contract has to come from there first.
 
-## Resume here (2026-12-24)
+## Resume here (2026-12-25)
 
 **Tom, 2026-12-22: "You may commit and push when you need to."** Commits and pushes to `develop` here no longer wait on a question. A release still does.
 
@@ -15,7 +15,13 @@ Each item says who it waits on. "Tom" means a decision, "core" means core builds
 Next, in order:
 1. Tell web and Android TV of the contract when their sessions start. The phone and Tizen TV have been told `dist` is rebuilt, and are changing over.
 2. Watch a replacement's lead live in the web client when its session starts, and tell web that a viewer who pauses *after* `play()` was given a lead is put at the new start (`handoverFallbackPositionMs` clamps to 0), which only the player can mend.
-3. The rest of *Core to build or settle*, dropping what the code already does. Music library state is built and the artwork residues are closed (`COMPLETED.md`). Downloads are built too, and the phone has checked its types and tests against them; it adopts them after its launch work. In hand: the low register (below). Its coordinator entries (`08f2ffd`) and all those read and found real are done (`1954f43`, `f8d0029`, `970c02f`, and the body deadline). The playback calls with no limit are bounded too (2026-12-24, `COMPLETED.md`). The low register is finished. The five files lowest in coverage are done, and testing `hlsWalk` found two faults, mended (2026-12-24, `COMPLETED.md`). The paused-warmth fetch is mended too. The four next lowest files have been read (`src/platform`, `MachaCatalogueApi`, `MachaPlaybackFactsApi`, `MachaManageApi`); the facts file had a real fault, shared by three other calls, all mended. Coverage at `48da706`: statements 92.92%, branches 87.35%, functions 92.56%, lines 96.52%. `ClusterCatalogueApi` and `ClusterPlaybackFactsApi` have been read since, and the one fault found mended. `technicalSummary` and `books` have been read and had no fault; `PlaybackRuntime` had two, both in retry, mended (2026-12-25, `COMPLETED.md`). `MachaMediaApi` had no limit on held artwork, and `ClusterPlaybackResolver` closed an unused generation once only; both mended (2026-12-25, `COMPLETED.md`). `MachaPlaybackResolver` failed a start whose long-poll was cut off, mended (2026-12-25, `COMPLETED.md`). The check against law 2's new gate (no background or loader work starved) is part done: `DownloadQueue` failed it and is mended, `TimeSlices` and `CatalogueShardCache` passed. Next, the rest of it: facts read ahead of Play, artwork off screen, clearing stale saved state, diagnostics. `episodeNeighbours` and `musicPlaylist` had no fault; `playbackQueue` had one, mended (`COMPLETED.md`).
+3. The rest of *Core to build or settle*. The low register, the coverage reads and the check against law 2's new gate are finished (2026-12-24 and 25, `COMPLETED.md`); what is left there waits on Tom, a client or the server. Coverage was last measured at `48da706`: statements 92.92%, branches 87.35%, functions 92.56%, lines 96.52%.
+4. Core's own, waiting on nobody, seen while reading and not yet judged:
+   - `provenanceFromId` throws on a malformed percent escape, though `stopByIdAlone` says it never throws.
+   - `prepareOn` declines only the same endpoint id, not another address of the same node.
+   - A storage write that throws inside `DownloadQueue.run` is an unhandled rejection, and the queue stops until the next `resume`.
+   - Module-level mutable state: `probeSequence` in `probeUrl.ts` (with `Date.now()`), `clusterUnreachableReported` in `serverConnection.ts`. This repo has no IoC check test.
+   - A long-poll that times out, which is ordinary, is logged as the error `http-failed`.
 
 For Tom, not blocking: whether a change of audio track, height or container should pause as a mode switch does; whether core should remember a node's substituted transcode.
 
@@ -218,7 +224,7 @@ Held during the object-ledger experiment, which ended 2026-10-06. Not confirmed 
 - **Whether to remember that a node substituted a transcode for a remux.** Core reports it (`modeHonoured`, since 0.18.0) and asks for the remux again at each recovery. Remembering would pin one node's view of one title, so it is not built without deciding that. *(archive)*
 - **Speaker layout** is not a concept core has; the Android TV client is to interpret its own measurement first. *(archive)*
 - **The phone changes over to core's `MusicLibraryStore` and `MusicPlayCounter`** (built 2026-12-24, see COMPLETED, and in `dist`; phone). It must go on loading `macha.musicLibrary.v1.` at startup until each device has run it once.
-- **The phone changes over to core's `DownloadStore` and `DownloadQueue`** (built 2026-12-24, see COMPLETED, and in `dist`; phone). Fakes only: no real transfer has run through it. It must go on loading `macha.downloads.v1.` at startup until each device has run it once.
+- **The phone changes over to core's `DownloadStore` and `DownloadQueue`** (built 2026-12-24, see COMPLETED, and in `dist`; phone). It must hand in a timer, `after(ms, run)`, since `c7aa2ad` (told 2026-12-25). Fakes only: no real transfer has run through it. It must go on loading `macha.downloads.v1.` at startup until each device has run it once.
 - **The low-priority register**, checked against the code, only coverage left (2026-12-24; its own text and line numbers are of September). *(archive: "Low: the register", "Coverage")*
   - Settled, nothing to do: a catalogue that is not ready no longer cools the node (`catalogue_unavailable` is uncharged, `83c53e9`); the health probe does not rely on `no-store` (its URL is unique); `dolby_vision_profile: 0` never arrives, as the server sends the field only when it is not zero (`playback.cpp:645`, and its `streaming.md`). The 8 s transcode standby window is deliberate, with its reason at the constant, so the web's note that core "has to widen" it is out of date.
   - Still there: `MusicPlaylistStore` is superseded, but the web's `useMusicController.ts` uses it, so it goes when the web has moved.

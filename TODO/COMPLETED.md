@@ -10,7 +10,7 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ## A download asks again when the cluster had no room (2026-12-25)
 
-Found by checking core against law 2's new gate. `DownloadQueue` held on a 429 until the host called `resume`, and none of the host's cues for that (a session, a node back, the app active) happens when a slot frees, so with the app left open a download waited for ever behind viewers. A `busy` hold now asks again every minute; `unreachable` and `signed-out` still wait for their cue. The timer is handed in: `after(ms, run)`, a new required dependency. Two tests, each seen red first. `TimeSlices` and `CatalogueShardCache` were read against the same gate and passed. Gate: 1923 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+Found by checking core against law 2's new gate. `DownloadQueue` held on a 429 until the host called `resume`, and none of the host's cues for that (a session, a node back, the app active) happens when a slot frees, so with the app left open a download waited for ever behind viewers. A `busy` hold now asks again every minute; `unreachable` and `signed-out` still wait for their cue. The timer is handed in: `after(ms, run)`, a new required dependency. Two tests, each seen red first. The rest passed when read: `TimeSlices` and `CatalogueShardCache`, artwork (every request goes out at once), facts (read when a host asks), logging and saved state (nothing is put off). Gate: 1923 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
 
 ## A start survives a long-poll that is cut off (2026-12-25)
 
