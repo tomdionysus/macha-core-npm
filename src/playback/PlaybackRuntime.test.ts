@@ -964,3 +964,79 @@ describe('a player for each request', () => {
     expect(api.resolve).not.toHaveBeenCalled();
   });
 });
+
+describe('a retry keeps what was asked for, and no more', () => {
+  const asked: PlaybackPreferencesUpdate = { mode: 'transcode', container: 'mpegts', maxHeight: 720, audioStream: 3 };
+
+  it('keeps the preferences of a start that failed before it had a session', async () => {
+    const api = resolver();
+    api.resolve.mockRejectedValueOnce(new Error('every node is busy')).mockRejectedValueOnce(new Error('every node is busy'));
+    const runtime = new PlaybackRuntime(new FakePlatform(new FakePlayer()), api);
+    runtime.attach(host());
+
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/movies/A' }, asked);
+    expect(runtime.getSnapshot().phase).toBe('failed');
+    await runtime.retry();
+    expect(runtime.getSnapshot().phase).toBe('failed');
+    await runtime.retry({ audioStream: 4 });
+
+    expect(api.resolve).toHaveBeenCalledTimes(3);
+    expect(api.resolve.mock.calls[1]?.[3]).toMatchObject(asked);
+    expect(api.resolve.mock.calls[2]?.[3]).toMatchObject({ ...asked, audioStream: 4 });
+    await runtime.stop();
+  });
+
+  it('does not carry one title\'s preferences into the next', async () => {
+    const api = resolver();
+    api.resolve.mockRejectedValue(new Error('every node is busy'));
+    const runtime = new PlaybackRuntime(new FakePlatform(new FakePlayer()), api);
+    runtime.attach(host());
+
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/movies/A' }, asked);
+    await runtime.play({ media: movie('B'), startPositionMs: 0, returnTo: '/movies/B' });
+    await runtime.retry();
+
+    expect(api.resolve.mock.calls[2]?.[0]).toMatchObject({ id: 'B' });
+    expect(api.resolve.mock.calls[2]?.[3]?.audioStream).not.toBe(3);
+    await runtime.stop();
+  });
+
+  async function openedPaused(): Promise<{ runtime: PlaybackRuntime; player: FakePlayer }> {
+    const player = new FakePlayer();
+    const runtime = new PlaybackRuntime(new FakePlatform(player), resolver());
+    runtime.attach(host());
+    await runtime.play({ media: movie('A'), startPositionMs: 0, returnTo: '/movies/A', paused: true });
+    return { runtime, player };
+  }
+
+  async function fail(runtime: PlaybackRuntime, player: FakePlayer): Promise<void> {
+    player.fail(new Error('decoder failed'));
+    await vi.waitFor(() => expect(runtime.getSnapshot().phase).toBe('failed'));
+  }
+
+  it('plays when Play is pressed on a title that opened paused and failed', async () => {
+    const { runtime, player } = await openedPaused();
+    await fail(runtime, player);
+    runtime.setPaused(false);
+    await vi.waitFor(() => expect(player.playCalls).toHaveLength(2));
+    expect(player.playCalls[1]).toMatchObject({ startPaused: false });
+    await runtime.stop();
+  });
+
+  it('plays on a retry once the viewer had set it playing', async () => {
+    const { runtime, player } = await openedPaused();
+    runtime.setPaused(false);
+    await fail(runtime, player);
+    await runtime.retry();
+    expect(player.playCalls[1]).toMatchObject({ startPaused: false });
+    await runtime.stop();
+  });
+
+  it('stays paused on a retry when nobody pressed Play', async () => {
+    const { runtime, player } = await openedPaused();
+    await fail(runtime, player);
+    await runtime.retry();
+    expect(player.playCalls[1]).toMatchObject({ startPaused: true });
+    await runtime.stop();
+  });
+});

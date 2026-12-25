@@ -56,9 +56,9 @@ function viewerStreamChoices(preferences: PlaybackPreferences): PlaybackPreferen
  */
 function retriedCarriage(
   instruction: PlaybackInstructionReport | undefined,
-  failedPreferences: PlaybackPreferences | undefined,
+  failedPreferences: PlaybackPreferences,
 ): PlaybackPreferencesUpdate {
-  if (!instruction) return failedPreferences ? { mode: failedPreferences.mode } : {};
+  if (!instruction) return { mode: failedPreferences.mode };
   if (!instruction.chosenByViewer) return { mode: 'choose' };
   return {
     mode: instruction.mode,
@@ -149,6 +149,8 @@ export class PlaybackRuntime {
   private hostWaiters = new Set<() => void>();
   private teardownBarrier: Promise<void> = Promise.resolve();
   private disposed = false;
+  /** What the latest `play` asked for, for a retry of one that never had a session. */
+  private askedPreferences?: PlaybackPreferencesUpdate;
   private failureCleanupGeneration?: number;
   private capabilitiesPromise?: Promise<PlaybackCapabilities>;
 
@@ -244,6 +246,7 @@ export class PlaybackRuntime {
     const generation = ++this.generation;
     this.wakeHostWaiters();
     this.failureCleanupGeneration = undefined;
+    this.askedPreferences = initialPreferences ? { ...initialPreferences } : undefined;
     const closeCurrent = this.beginCloseCurrent();
     this.publishPlayback(undefined);
     const normalizedRequest = { ...request, startPositionMs: Math.max(0, request.startPositionMs) };
@@ -353,7 +356,9 @@ export class PlaybackRuntime {
     // A terminal source failure has already released the failed generation.
     // Play is therefore an explicit retry command, not a mutation of a dead
     // coordinator/session.
-    if (!paused && this.lifecycle.phase === 'failed') void this.retry();
+    if (paused || this.lifecycle.phase !== 'failed' || !this.lifecycle.request) return;
+    this.patchLifecycle({ ...this.lifecycle, request: { ...this.lifecycle.request, paused: false } });
+    void this.retry();
   }
 
   seek(positionMs: number): boolean {
@@ -427,13 +432,11 @@ export class PlaybackRuntime {
     }
     const failedRequest = this.lifecycle.request;
     const failedPreferences = this.playback?.session?.preferences;
-    const initialPreferences: PlaybackPreferencesUpdate | undefined = failedPreferences || preferences
-      ? {
-          ...(failedPreferences ? viewerStreamChoices(failedPreferences) : {}),
-          ...retriedCarriage(this.playback?.instruction, failedPreferences),
-          ...preferences,
-        }
-      : undefined;
+    // Without a session there is no echo to go by, only what was asked for.
+    const kept = failedPreferences
+      ? { ...viewerStreamChoices(failedPreferences), ...retriedCarriage(this.playback?.instruction, failedPreferences) }
+      : this.askedPreferences;
+    const initialPreferences: PlaybackPreferencesUpdate | undefined = kept || preferences ? { ...kept, ...preferences } : undefined;
     this.log.info('retry-failed-generation', {
       mediaId: failedRequest.media.id,
       positionMs: failedRequest.startPositionMs,
@@ -602,7 +605,12 @@ export class PlaybackRuntime {
         phase: 'failed',
         generation,
         request: this.lifecycle.request
-          ? { ...this.lifecycle.request, startPositionMs: Math.max(0, snapshot.intent.positionMs) }
+          ? {
+              ...this.lifecycle.request,
+              startPositionMs: Math.max(0, snapshot.intent.positionMs),
+              // A title opened paused and since set playing is not to be retried paused.
+              ...(this.lifecycle.request.paused && !snapshot.intent.paused ? { paused: false } : {}),
+            }
           : undefined,
         fatalError: snapshot.fatalError,
       });

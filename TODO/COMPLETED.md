@@ -8,6 +8,15 @@ Anything reverted or retracted stays here, marked, because knowing what was trie
 
 ---
 
+## A retry keeps what was asked for (2026-12-25)
+
+Two faults in `PlaybackRuntime`, found by reading it for its unrun branches.
+
+- `retry` took its preferences from the failed session alone, so a start that failed before it had one (every node busy, say) was retried without the version, height or audio track the viewer had asked for. With no session it now uses what the latest `play` was given.
+- `request.paused` stayed on the failed request, so a title opened paused was retried paused though the viewer had pressed Play, before the failure or on the failure screen. It is now dropped in both cases. A retry nobody pressed Play for still opens paused.
+
+Five new tests: three seen red first, two that guard what was already right. Gate: 1907 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
+
 ## A caller that leaves a keyframe read is let go (2026-12-24)
 
 `ClusterCatalogueApi.keyframes` shares one request between callers and looked at a caller's signal only on entry, so one that left waited until the node answered or timed out. It now gets its abort at once; the request goes on for the others and for the cache. One new test, seen red first. Gate: 1902 tests in 98 files, type check, no-DOM check and build. Fakes only; no device has it.
